@@ -12,6 +12,7 @@ import (
 const (
 	ContentUseEphemeralDescription      = "Enable ephemeral message replies from GroceryBot, which are only visible to you and will disappear."
 	ContentUseGrobulkReplaceDescription = "If enabled, using /grobulk replaces the existing items in your list instead of adding new ones."
+	ContentAppIntentsDescription        = "Allow GroceryApp's Siri and Shortcuts actions to add items to this server's lists."
 )
 
 var handleConfig NativeSlashHandler = func(c *NativeSlashHandlingContext) {
@@ -77,9 +78,11 @@ func getConfig(c *NativeSlashHandlingContext, config *models.GuildConfig) {
 # 🔨 Configuration
 - **Use ephemeral**: %s - %s
 - **Use grobulk replace**: %s - %s
+- **App intents**: %s - %s
 `,
 		enabledStr(config.UseEphemeral), ContentUseEphemeralDescription,
-		enabledStr(!config.UseGrobulkAppend), ContentUseGrobulkReplaceDescription)
+		enabledStr(!config.UseGrobulkAppend), ContentUseGrobulkReplaceDescription,
+		enabledStr(config.EnableAppIntents), ContentAppIntentsDescription)
 
 	if err := c.reply(strings.TrimSpace(message)); err != nil {
 		c.onError(err)
@@ -104,6 +107,12 @@ func setConfig(c *NativeSlashHandlingContext, existingConfig *models.GuildConfig
 		newValue := !useGrobulkReplace.BoolValue()
 		newConfig.UseGrobulkAppend = newValue
 		addToUpdatedSettings("Use grobulk replace", !newValue) // note that the user sees the reverse
+	}
+
+	if appIntents, ok := optionNameToOptionsMapping["app_intents"]; ok && appIntents != nil {
+		newValue := appIntents.BoolValue()
+		newConfig.EnableAppIntents = newValue
+		addToUpdatedSettings("App intents", newValue)
 	}
 
 	// save

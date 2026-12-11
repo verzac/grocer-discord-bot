@@ -91,17 +91,24 @@ func (m *MessageHandlerContext) onAttachAll() error {
 	if err != nil {
 		return m.onError(err)
 	}
-	gConfig := models.GuildConfig{
-		GuildID:          m.commandContext.GuildID,
-		GrohereChannelID: &attachMsg.ChannelID,
-		GrohereMessageID: &attachMsg.ID,
-	}
-	if r := m.db.Clauses(clause.OnConflict{
-		UpdateAll: true,
-	}).Create(&gConfig); r.Error != nil {
-		return m.onError(r.Error)
+	if err := saveGrohereConfig(m.db, m.commandContext.GuildID, attachMsg.ChannelID, attachMsg.ID); err != nil {
+		return m.onError(err)
 	}
 	return m.onEditUpdateGrohere()
+}
+
+// saveGrohereConfig stores the grohere message for a guild, creating its config row if needed. Only the grohere
+// columns are updated on conflict: UpdateAll would overwrite the guild's other settings with zero values.
+func saveGrohereConfig(db *gorm.DB, guildID, channelID, messageID string) error {
+	gConfig := models.GuildConfig{
+		GuildID:          guildID,
+		GrohereChannelID: &channelID,
+		GrohereMessageID: &messageID,
+	}
+	return db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "guild_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"grohere_channel_id", "grohere_message_id", "updated_at"}),
+	}).Create(&gConfig).Error
 }
 
 func (m *MessageHandlerContext) onEditUpdateGrohere() error {

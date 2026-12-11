@@ -208,6 +208,12 @@ var (
 							Description: native.ContentUseGrobulkReplaceDescription,
 							Required:    false,
 						},
+						{
+							Type:        discordgo.ApplicationCommandOptionBoolean,
+							Name:        "app_intents",
+							Description: native.ContentAppIntentsDescription,
+							Required:    false,
+						},
 					},
 				},
 				{

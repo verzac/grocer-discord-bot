@@ -119,6 +119,16 @@ func (s *APITestSession) PostJSON(path string, body []byte) (*http.Response, err
 	return s.client.Do(req)
 }
 
+func (s *APITestSession) PatchJSON(path string, body []byte) (*http.Response, error) {
+	req, err := http.NewRequest(http.MethodPatch, s.baseURL+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	s.applyAuth(req)
+	return s.client.Do(req)
+}
+
 func (s *APITestSession) PostNoBody(path string) (*http.Response, error) {
 	req, err := http.NewRequest(http.MethodPost, s.baseURL+path, nil)
 	if err != nil {

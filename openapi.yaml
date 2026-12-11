@@ -8,7 +8,7 @@ info:
   # license:
   #   name: Apache 2.0
   #   url: http://www.apache.org/licenses/LICENSE-2.0.html
-  version: v2.17.x
+  version: v2.18.x
 externalDocs:
   description: GroceryBot's Website
   url: https://grocerybot.net
@@ -23,6 +23,9 @@ tags:
       **Unstable — internal use.** These endpoints are not covered by public API stability guarantees; request and response shapes may change without a major version bump.
 
       Discord OAuth token exchange, JWT refresh, session logout, and intent tokens.
+  - name: GuildConfig
+    description: |
+      **Unstable — internal use.** Server configuration used by GroceryApp.
 paths:
   /auth/token:
     post:
@@ -92,7 +95,7 @@ paths:
     post:
       tags: [Auth]
       summary: Mint an intent token
-      description: "**Unstable (internal):** Not covered by public API stability guarantees; breaking changes may occur without a major version bump.\n\nIssues a long-lived, narrowly scoped intent token for the authenticated user, for clients that cannot share the refreshing session (e.g. a Siri App Intent on a locked device). Requires `Authorization: Bearer` with the GroceryBot JWT. Does not use `X-Guild-ID` and takes no request body.\n\nEach user has at most one intent token: minting replaces the user's previous intent token. Intent tokens are also revoked by `POST /auth/token` (new login) and `POST /auth/logout`. The lifetime is fixed at 30 days and is not extended on use. Demo accounts cannot mint intent tokens. The server can turn intent tokens off: minting then returns 403 and existing tokens get 401.\n\nThe token is accepted only on `POST /groceries`, as `Authorization: Bearer gbi_...` together with `X-Guild-ID`; every other endpoint, including this one, returns 403 for it."
+      description: "**Unstable (internal):** Not covered by public API stability guarantees; breaking changes may occur without a major version bump.\n\nIssues a long-lived, narrowly scoped intent token for the authenticated user, for clients that cannot share the refreshing session (e.g. a Siri App Intent on a locked device). Requires `Authorization: Bearer` with the GroceryBot JWT. Does not use `X-Guild-ID` and takes no request body.\n\nEach user has at most one intent token: minting replaces the user's previous intent token. Intent tokens are also revoked by `POST /auth/token` (new login) and `POST /auth/logout`. The lifetime is fixed at 30 days and is not extended on use. Demo accounts cannot mint intent tokens. The server can turn intent tokens off: minting then returns 403 and existing tokens get 401.\n\nThe token is accepted only on `POST /groceries`, as `Authorization: Bearer gbi_...` together with `X-Guild-ID`; every other endpoint, including this one, returns 403 for it. It is also refused with 403 for a server that has not enabled app intents (`PATCH /guild-config`, or `/config set app_intents` in Discord); servers have it off by default. Minting does not check this, because the token is not tied to a server."
       security:
         - bearerAuth: []
       responses:
@@ -127,6 +130,51 @@ paths:
           description: Bot session unavailable for guild intersection.
         "502":
           description: Discord `@me/guilds` failed.
+  /guild-config:
+    get:
+      tags: [GuildConfig]
+      summary: Get server configuration
+      description: "**Unstable (internal):** Not covered by public API stability guarantees; breaking changes may occur without a major version bump.\n\nReturns the configuration of the server selected by credentials (Basic scope) or by `X-Guild-ID` (Bearer). A server without stored configuration returns the defaults. `can_edit` is true only for a Bearer user with the Administrator permission in the server (always false for Basic). Intent tokens get 403."
+      parameters:
+        - $ref: "#/components/parameters/XGuildIDHeader"
+      responses:
+        "200":
+          description: Server configuration.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GuildConfig"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+    patch:
+      tags: [GuildConfig]
+      summary: Update server configuration
+      description: "**Unstable (internal):** Not covered by public API stability guarantees; breaking changes may occur without a major version bump.\n\nUpdates the configuration of the server selected by `X-Guild-ID`. Requires `Authorization: Bearer` with the GroceryBot JWT of a user with the Administrator permission in the server, the same rule as `/config` in Discord. Basic (API client) credentials and intent tokens get 403. Administrator status comes from Discord and is cached for up to 60 seconds.\n\nCurrently only `app_intents_enabled` can be changed. Unknown fields are rejected with 400."
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/XGuildIDHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GuildConfigPatchRequest"
+      responses:
+        "200":
+          description: Configuration updated; returns the full configuration.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GuildConfig"
+        "400":
+          description: Invalid JSON, unknown field, or missing or null `app_intents_enabled`.
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          description: Basic credentials, an intent token, or the user is not an Administrator of the server.
   /grocery-lists:
     get:
       # tags:
@@ -260,7 +308,7 @@ paths:
       # tags:
       #   - grocery
       summary: POST Grocery Entry
-      description: "Create a new grocery entry for your server. To attach it to a grocery list, obtain your server's grocery lists from GET /grocery-lists and put it into `grocery_list_id`.\n\nIn addition to Basic and Bearer JWT credentials, this endpoint accepts an intent token from `POST /auth/intent-token` as `Authorization: Bearer gbi_...` (with `X-Guild-ID`). Intent tokens are rejected with 403 on every other endpoint."
+      description: "Create a new grocery entry for your server. To attach it to a grocery list, obtain your server's grocery lists from GET /grocery-lists and put it into `grocery_list_id`.\n\nIn addition to Basic and Bearer JWT credentials, this endpoint accepts an intent token from `POST /auth/intent-token` as `Authorization: Bearer gbi_...` (with `X-Guild-ID`). Intent tokens are rejected with 403 on every other endpoint, and on this endpoint for a server that has not enabled app intents (see `GET /guild-config`)."
       parameters:
         - $ref: "#/components/parameters/XGuildIDHeader"
       requestBody:
@@ -277,7 +325,7 @@ paths:
         "401":
           $ref: "#/components/responses/UnauthorizedError"
         "403":
-          $ref: "#/components/responses/ForbiddenError"
+          description: "Invalid credentials or guild access, or (intent tokens only) the server has not enabled app intents: `App intents are disabled for this server.`"
   /groceries/{id}:
     delete:
       # tags:
@@ -400,6 +448,29 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/UserGuild"
+    GuildConfig:
+      type: object
+      required: [app_intents_enabled, use_ephemeral, use_grobulk_replace, can_edit]
+      properties:
+        app_intents_enabled:
+          type: boolean
+          description: Whether intent tokens (e.g. Siri and Shortcuts actions in GroceryApp) may add grocery entries to this server. Defaults to false.
+        use_ephemeral:
+          type: boolean
+          description: Whether GroceryBot's Discord replies are ephemeral. Read-only here; change it with `/config set` in Discord.
+        use_grobulk_replace:
+          type: boolean
+          description: Whether `/grobulk` replaces the existing items instead of adding to them. Read-only here; change it with `/config set` in Discord.
+        can_edit:
+          type: boolean
+          description: Whether the caller may change the configuration with `PATCH /guild-config`.
+    GuildConfigPatchRequest:
+      type: object
+      required: [app_intents_enabled]
+      additionalProperties: false
+      properties:
+        app_intents_enabled:
+          type: boolean
     GuildRegistration:
       type: object
       description: "Wire format uses exported Go field names (default `encoding/json`). Nested entitlements may be present when preloaded."
