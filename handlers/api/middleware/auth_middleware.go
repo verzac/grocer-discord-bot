@@ -35,6 +35,8 @@ type AuthContext struct {
 
 const (
 	CtxKeyIdentifier = "sub"
+	// ErrMsgAppIntentsDisabled is returned to intent token requests for guilds that have not enabled app intents.
+	ErrMsgAppIntentsDisabled = "App intents are disabled for this server."
 )
 
 var (
@@ -58,7 +60,7 @@ var (
 	}
 )
 
-func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo repositories.IntentTokenRepository, logger *zap.Logger, grobotVersion string, discordSess *discordgo.Session) echo.MiddlewareFunc {
+func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo repositories.IntentTokenRepository, guildConfigRepo repositories.GuildConfigRepository, logger *zap.Logger, grobotVersion string, discordSess *discordgo.Session) echo.MiddlewareFunc {
 	logger = logger.Named("middleware.auth")
 	rateLimiterStore := middleware.NewRateLimiterMemoryStoreWithConfig(
 		middleware.RateLimiterMemoryStoreConfig{Rate: 10, Burst: 0, ExpiresIn: 30 * time.Second},
@@ -151,6 +153,15 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 				guildID, err := verifyBearerGuild(c, discordUserID, "intent token auth")
 				if err != nil {
 					return err
+				}
+				// App intents are opt-in per guild; a guild without a config row has not opted in.
+				guildConfig, err := guildConfigRepo.Get(guildID)
+				if err != nil {
+					logger.Error("guild config lookup failed", zap.Error(err))
+					return echo.NewHTTPError(500, "Cannot verify token.")
+				}
+				if guildConfig == nil || !guildConfig.EnableAppIntents {
+					return echo.NewHTTPError(403, ErrMsgAppIntentsDisabled)
 				}
 				return next(&AuthContext{
 					Context:       c,

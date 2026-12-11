@@ -19,6 +19,7 @@ import (
 	apimw "github.com/verzac/grocer-discord-bot/handlers/api/middleware"
 	"github.com/verzac/grocer-discord-bot/handlers/api/routeauth"
 	"github.com/verzac/grocer-discord-bot/handlers/api/routegrocerylists"
+	"github.com/verzac/grocer-discord-bot/handlers/api/routeguildconfig"
 	"github.com/verzac/grocer-discord-bot/handlers/api/routeguilds"
 	"github.com/verzac/grocer-discord-bot/handlers/api/routetest"
 	"github.com/verzac/grocer-discord-bot/models"
@@ -41,6 +42,7 @@ var (
 	apiClientRepo         repositories.ApiClientRepository
 	userSessionRepo       repositories.UserSessionRepository
 	intentTokenRepo       repositories.IntentTokenRepository
+	guildConfigRepo       repositories.GuildConfigRepository
 )
 
 // RegisterAndStart starts the API handler goroutine
@@ -83,11 +85,12 @@ func RegisterAndStart(logger *zap.Logger, db *gorm.DB, grobotVersion string, dis
 	apiClientRepo = &repositories.ApiClientRepositoryImpl{DB: db}
 	userSessionRepo = &repositories.UserSessionRepositoryImpl{DB: db}
 	intentTokenRepo = &repositories.IntentTokenRepositoryImpl{DB: db}
+	guildConfigRepo = &repositories.GuildConfigRepositoryImpl{DB: db}
 
 	if auth.IntentTokensDisabled() {
 		logger.Warn("Intent tokens are disabled (DISABLE_INTENT_TOKENS=true): minting returns 403 and existing tokens are rejected.")
 	}
-	e.Use(apimw.AuthMiddleware(apiClientRepo, intentTokenRepo, logger, grobotVersion, discordSess))
+	e.Use(apimw.AuthMiddleware(apiClientRepo, intentTokenRepo, guildConfigRepo, logger, grobotVersion, discordSess))
 
 	if oauthSetup := auth.LoadOAuthSetup(logger); oauthSetup != nil {
 		auth.InitDefaultJWTIssuer(logger)
@@ -126,6 +129,7 @@ func RegisterAndStart(logger *zap.Logger, db *gorm.DB, grobotVersion string, dis
 		return c.JSON(200, out)
 	})
 	routegrocerylists.Register(e, logger, groceryListRepo, groceryEntryRepo, grohereRecordRepo, discordSess)
+	routeguildconfig.Register(e, logger, guildConfigRepo)
 	e.DELETE("/groceries", func(c echo.Context) error {
 		defer handlers.Recover(logger)
 		authContext := c.(*apimw.AuthContext)

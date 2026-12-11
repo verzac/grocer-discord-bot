@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -221,5 +222,40 @@ func TestGetUserGuilds_401NotCached(t *testing.T) {
 	}
 	if callCount.Load() != 2 {
 		t.Fatalf("expected 2 Discord calls, got %d", callCount.Load())
+	}
+}
+
+func TestGetUserGuilds_Permissions(t *testing.T) {
+	svc := setupTest(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode([]map[string]any{
+			{"id": "admin", "name": "A", "permissions": "8"},
+			{"id": "member", "name": "M", "permissions": "2048"},
+			{"id": "owner", "name": "O", "owner": true, "permissions": "0"},
+			{"id": "missing", "name": "X"},
+			{"id": "large", "name": "L", "permissions": "2251799813685247"},
+		})
+	})
+
+	got, err := svc.GetUserGuilds(context.Background(), "user-perms")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := map[string]bool{"admin": true, "member": false, "owner": true, "missing": false, "large": true}
+	if len(got) != len(want) {
+		t.Fatalf("expected %d guilds, got %d", len(want), len(got))
+	}
+	for _, g := range got {
+		if IsAdmin(g) != want[g.ID] {
+			t.Errorf("guild %s: IsAdmin=%v, want %v (permissions %d)", g.ID, IsAdmin(g), want[g.ID], g.Permissions)
+		}
+	}
+
+	out, err := json.Marshal(got[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "ermissions") {
+		t.Fatalf("permissions must not be serialized: %s", out)
 	}
 }

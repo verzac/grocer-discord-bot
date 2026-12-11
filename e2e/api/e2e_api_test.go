@@ -4,6 +4,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"strconv"
@@ -501,6 +502,8 @@ func uintToStr(id uint) string {
 }
 
 // Intent token cases need a real Bearer user: set E2E_API_BEARER_TOKEN and E2E_API_GUILD_ID.
+// That user must be an Administrator of E2E_API_GUILD_ID, because the tests toggle app intents with PATCH /guild-config
+// (the previous value is restored afterwards).
 // TestIntentTokenRevokedOnLogout also needs E2E_API_BEARER_ALLOW_LOGOUT=1 because it deletes that user's session.
 
 func bearerSessionOrSkip(t *testing.T) *apiharness.APITestSession {
@@ -529,6 +532,39 @@ func mintIntentToken(t *testing.T, s *apiharness.APITestSession) string {
 	return out.IntentToken
 }
 
+func getGuildConfig(t *testing.T, s *apiharness.APITestSession) dto.GuildConfigResponse {
+	t.Helper()
+	res, err := s.Get("/guild-config")
+	require.NoError(t, err)
+	b, err := apiharness.ReadBodyAndClose(res)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, res.StatusCode, "%s", string(b))
+	var out dto.GuildConfigResponse
+	require.NoError(t, json.Unmarshal(b, &out))
+	return out
+}
+
+func patchAppIntents(t *testing.T, s *apiharness.APITestSession, enabled bool) {
+	t.Helper()
+	res, err := s.PatchJSON("/guild-config", []byte(fmt.Sprintf(`{"app_intents_enabled":%t}`, enabled)))
+	require.NoError(t, err)
+	b, err := apiharness.ReadBodyAndClose(res)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, res.StatusCode, "%s", string(b))
+	var out dto.GuildConfigResponse
+	require.NoError(t, json.Unmarshal(b, &out))
+	require.Equal(t, enabled, out.AppIntentsEnabled)
+}
+
+// setAppIntents sets the guild's app intents flag for the rest of the test and restores the previous value afterwards.
+func setAppIntents(t *testing.T, s *apiharness.APITestSession, enabled bool) {
+	t.Helper()
+	prev := getGuildConfig(t, s)
+	require.True(t, prev.CanEdit, "the E2E Bearer user must be an Administrator of E2E_API_GUILD_ID")
+	patchAppIntents(t, s, enabled)
+	t.Cleanup(func() { patchAppIntents(t, s, prev.AppIntentsEnabled) })
+}
+
 func intentStatus(t *testing.T, s *apiharness.APITestSession, method, path string) int {
 	t.Helper()
 	var res *http.Response
@@ -549,6 +585,7 @@ func intentStatus(t *testing.T, s *apiharness.APITestSession, method, path strin
 
 func TestIntentTokenCreateGrocery(t *testing.T) {
 	bearer := bearerSessionOrSkip(t)
+	setAppIntents(t, bearer, true)
 	intent := bearer.WithAuthorization("Bearer " + mintIntentToken(t, bearer))
 
 	res, err := intent.PostJSON("/groceries", []byte(`{"item_desc":"api-e2e-intent-token"}`))
@@ -566,11 +603,20 @@ func TestIntentTokenCreateGrocery(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, res.StatusCode)
 }
 
+func TestIntentTokenAppIntentsDisabled(t *testing.T) {
+	bearer := bearerSessionOrSkip(t)
+	setAppIntents(t, bearer, false)
+	intent := bearer.WithAuthorization("Bearer " + mintIntentToken(t, bearer))
+
+	require.Equal(t, http.StatusForbidden, intentStatus(t, intent, http.MethodPost, "/groceries"))
+}
+
 func TestIntentTokenForbiddenElsewhere(t *testing.T) {
 	bearer := bearerSessionOrSkip(t)
 	intent := bearer.WithAuthorization("Bearer " + mintIntentToken(t, bearer))
 
 	require.Equal(t, http.StatusForbidden, intentStatus(t, intent, http.MethodGet, "/grocery-lists"))
+	require.Equal(t, http.StatusForbidden, intentStatus(t, intent, http.MethodGet, "/guild-config"))
 	require.Equal(t, http.StatusForbidden, intentStatus(t, intent, http.MethodPost, "/auth/intent-token"))
 }
 

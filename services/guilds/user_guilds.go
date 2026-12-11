@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"time"
 
+	"github.com/bwmarrin/discordgo"
 	"github.com/labstack/echo/v4"
 	cache "github.com/patrickmn/go-cache"
 	"github.com/verzac/grocer-discord-bot/dto"
@@ -74,9 +76,11 @@ func (s *GuildsServiceImpl) fetchUserGuilds(ctx context.Context, userID string) 
 	}
 
 	var raw []struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-		Icon string `json:"icon"`
+		ID          string `json:"id"`
+		Name        string `json:"name"`
+		Icon        string `json:"icon"`
+		Owner       bool   `json:"owner"`
+		Permissions string `json:"permissions"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
 		s.logger.Error("decode discord guilds", zap.Error(err))
@@ -85,7 +89,20 @@ func (s *GuildsServiceImpl) fetchUserGuilds(ctx context.Context, userID string) 
 
 	guilds := make([]dto.UserGuild, len(raw))
 	for i, g := range raw {
-		guilds[i] = dto.UserGuild{ID: g.ID, Name: g.Name, Icon: g.Icon}
+		permissions, err := strconv.ParseInt(g.Permissions, 10, 64)
+		if err != nil {
+			permissions = 0
+		}
+		if g.Owner {
+			permissions |= discordgo.PermissionAdministrator
+		}
+		guilds[i] = dto.UserGuild{ID: g.ID, Name: g.Name, Icon: g.Icon, Permissions: permissions}
 	}
 	return guilds, nil
+}
+
+// IsAdmin reports whether the user has the Administrator permission in the guild, the same rule as the /config
+// slash command.
+func IsAdmin(g dto.UserGuild) bool {
+	return g.Permissions&discordgo.PermissionAdministrator == discordgo.PermissionAdministrator
 }
