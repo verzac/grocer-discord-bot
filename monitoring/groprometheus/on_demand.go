@@ -18,13 +18,14 @@ type OnDemandCollector struct {
 	logger *zap.Logger
 
 	// Metrics
-	monthlyActiveUsersGauge       *prometheus.Desc
-	weeklyActiveUsersGauge        *prometheus.Desc
-	dailyActiveUsersGauge         *prometheus.Desc
-	totalGroceryEntriesGauge      *prometheus.Desc
-	activeGuildsGauge             *prometheus.Desc
-	totalGroceryListsGauge        *prometheus.Desc
-	nonExpiredUserSessionsGauge   *prometheus.Desc
+	monthlyActiveUsersGauge     *prometheus.Desc
+	weeklyActiveUsersGauge      *prometheus.Desc
+	dailyActiveUsersGauge       *prometheus.Desc
+	totalGroceryEntriesGauge    *prometheus.Desc
+	activeGuildsGauge           *prometheus.Desc
+	totalGroceryListsGauge      *prometheus.Desc
+	nonExpiredUserSessionsGauge *prometheus.Desc
+	nonExpiredIntentTokensGauge *prometheus.Desc
 }
 
 // NewOnDemandCollector creates a new collector for on-demand metrics
@@ -67,6 +68,11 @@ func NewOnDemandCollector(database *gorm.DB, logger *zap.Logger) *OnDemandCollec
 			"Number of stored OAuth user sessions whose refresh token is not yet expired (refresh_token_expiry > now UTC)",
 			nil, nil,
 		),
+		nonExpiredIntentTokensGauge: prometheus.NewDesc(
+			"grocer_bot_intent_tokens_non_expired",
+			"Number of stored intent tokens that are not yet expired (expires_at > now UTC), regardless of DISABLE_INTENT_TOKENS",
+			nil, nil,
+		),
 	}
 }
 
@@ -79,6 +85,7 @@ func (c *OnDemandCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.activeGuildsGauge
 	ch <- c.totalGroceryListsGauge
 	ch <- c.nonExpiredUserSessionsGauge
+	ch <- c.nonExpiredIntentTokensGauge
 }
 
 // Collect implements prometheus.Collector
@@ -94,6 +101,7 @@ func (c *OnDemandCollector) Collect(ch chan<- prometheus.Metric) {
 	c.collectActiveGuilds(ch)
 	c.collectGroceryListStats(ch)
 	c.collectNonExpiredUserSessions(ch)
+	c.collectNonExpiredIntentTokens(ch)
 }
 
 // collectActiveUsers collects daily, weekly, and monthly active user counts
@@ -243,4 +251,26 @@ func (c *OnDemandCollector) collectNonExpiredUserSessions(ch chan<- prometheus.M
 
 	metricsCache.Set(key, float64(count), cache.DefaultExpiration)
 	ch <- prometheus.MustNewConstMetric(c.nonExpiredUserSessionsGauge, prometheus.GaugeValue, float64(count))
+}
+
+func (c *OnDemandCollector) collectNonExpiredIntentTokens(ch chan<- prometheus.Metric) {
+	key := "non_expired_intent_tokens"
+	if cached, found := metricsCache.Get(key); found {
+		ch <- prometheus.MustNewConstMetric(c.nonExpiredIntentTokensGauge, prometheus.GaugeValue, cached.(float64))
+		return
+	}
+
+	var count int64
+	now := time.Now().UTC()
+	err := c.db.Model(&models.IntentToken{}).
+		Where("expires_at > ?", now).
+		Count(&count).Error
+
+	if err != nil {
+		c.logger.Error("Failed to count non-expired intent tokens", zap.Error(err))
+		return
+	}
+
+	metricsCache.Set(key, float64(count), cache.DefaultExpiration)
+	ch <- prometheus.MustNewConstMetric(c.nonExpiredIntentTokensGauge, prometheus.GaugeValue, float64(count))
 }

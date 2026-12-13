@@ -13,6 +13,7 @@ import (
 	"github.com/verzac/grocer-discord-bot/auth"
 	"github.com/verzac/grocer-discord-bot/config"
 	"github.com/verzac/grocer-discord-bot/models"
+	"github.com/verzac/grocer-discord-bot/monitoring/groprometheus"
 	"github.com/verzac/grocer-discord-bot/repositories"
 	"github.com/verzac/grocer-discord-bot/services/guilds"
 	"go.uber.org/zap"
@@ -77,6 +78,20 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 	}
 	rateLimitMiddleware := middleware.RateLimiterWithConfig(rateLimitCfg)
 
+	// withRateLimit runs inner behind the rate limiter and counts a rejection when the limiter stops the request
+	// before inner runs. Nested calls count once: the outer call sees inner as having run.
+	withRateLimit := func(c echo.Context, method string, inner echo.HandlerFunc) error {
+		ran := false
+		err := rateLimitMiddleware(func(c echo.Context) error {
+			ran = true
+			return inner(c)
+		})(c)
+		if !ran {
+			groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultRateLimited)
+		}
+		return err
+	}
+
 	// verifyBearerGuild resolves X-Guild-ID and checks that both the user and the bot are in that guild.
 	// logPrefix identifies the credential type in debug logs.
 	verifyBearerGuild := func(c echo.Context, discordUserID string, logPrefix string) (string, error) {
@@ -122,44 +137,56 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 
 	handleIntentToken := func(c echo.Context, next echo.HandlerFunc, token string) error {
 		req := c.Request()
+		method := groprometheus.AuthMethodIntentToken
 		if !intentTokenAllowedRoutes[req.Method+" "+req.URL.Path] {
+			groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultRouteForbidden)
 			return echo.NewHTTPError(403, "Token not permitted for this endpoint.")
 		}
 		if auth.IntentTokensDisabled() {
+			groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultDisabled)
 			return echo.NewHTTPError(401, "Invalid token.")
 		}
 		// Same guard as the JWT branch: without OAuth setup there is no Discord session service to check guilds with.
 		if auth.DefaultJWTIssuer == nil {
+			groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultUnavailable)
 			return echo.NewHTTPError(401, "Bearer authentication is not available.")
 		}
 		// The lookup runs inside the limiter keyed by client IP (no identifier is set yet), so invalid tokens are
 		// rate limited too. Accepted requests then also count against the per-user key shared with JWT requests.
-		return rateLimitMiddleware(func(c echo.Context) error {
+		return withRateLimit(c, method, func(c echo.Context) error {
 			ctx := c.Request().Context()
 			it, err := intentTokenRepo.FindByTokenHash(ctx, auth.HashIntentToken(token))
 			if err != nil {
 				logger.Error("intent token lookup failed", zap.Error(err))
+				groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultError)
 				return echo.NewHTTPError(500, "Cannot verify token.")
 			}
-			if it == nil || !time.Now().UTC().Before(it.ExpiresAt) {
+			if it == nil {
+				groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultInvalid)
+				return echo.NewHTTPError(401, "Invalid token.")
+			}
+			if !time.Now().UTC().Before(it.ExpiresAt) {
+				groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultExpired)
 				return echo.NewHTTPError(401, "Invalid token.")
 			}
 			discordUserID := it.DiscordUserID
 			c.Set(CtxKeyIdentifier, discordUserID)
 
-			return rateLimitMiddleware(func(c echo.Context) error {
+			return withRateLimit(c, method, func(c echo.Context) error {
 				guildID, err := verifyBearerGuild(c, discordUserID, "intent token auth")
 				if err != nil {
+					groprometheus.IncrementAPIAuth(method, guildCheckResult(err))
 					return err
 				}
+				groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultOK)
 				return next(&AuthContext{
 					Context:       c,
 					UserID:        discordUserID,
 					GuildID:       guildID,
 					IsIntentToken: true,
 				})
-			})(c)
-		})(c)
+			})
+		})
 	}
 
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
@@ -176,68 +203,81 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 			authHeader := c.Request().Header.Get("Authorization")
 			headerType, headerValue, err := getHeaderTypeAndValue(authHeader)
 			if err != nil {
+				groprometheus.IncrementAPIAuth(groprometheus.AuthMethodUnknown, groprometheus.AuthResultInvalid)
 				return echo.NewHTTPError(401, err.Error())
 			}
 			switch headerType {
 			case HeaderTypeBasic:
 				// basic
+				method := groprometheus.AuthMethodBasic
 				decodedAuthHeader, err := base64.StdEncoding.DecodeString(headerValue)
 				if err != nil {
 					logger.Warn("basic auth: invalid base64 in Authorization header", zap.Error(err))
+					groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultInvalid)
 					return echo.NewHTTPError(401, "Malformed authentication.")
 				}
 				splitTokens := strings.Split(string(decodedAuthHeader), ":")
 				if len(splitTokens) != 2 {
+					groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultInvalid)
 					return echo.NewHTTPError(401, "Malformed authentication.")
 				}
 				clientID := splitTokens[0]
 				clientSecret := splitTokens[1]
 				c.Set(CtxKeyIdentifier, clientID)
 
-				return rateLimitMiddleware(func(c echo.Context) error {
+				return withRateLimit(c, method, func(c echo.Context) error {
 					apiClient, err := apiKeyRepo.GetApiClient(&models.ApiClient{
 						ClientID: clientID,
 					})
 					if err != nil {
+						groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultError)
 						return err
 					}
 					if apiClient == nil {
 						logger.Debug("Cannot find API client in DB.", zap.String(CtxKeyIdentifier, clientID))
+						groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultInvalid)
 						return errIncorrectToken
 					}
 					if err := bcrypt.CompareHashAndPassword([]byte(apiClient.ClientSecret), []byte(clientSecret)); err != nil {
 						if !errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
 							c.Logger().Error(err)
+							groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultError)
 							return err
 						}
+						groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultInvalid)
 						return errIncorrectToken
 					}
 
 					guildID := auth.GetGuildIDFromScope(apiClient.Scope)
+					groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultOK)
 					return next(&AuthContext{
 						Context: c,
 						GuildID: guildID,
 					})
-				})(c)
+				})
 			case HeaderTypeBearer:
 				if strings.HasPrefix(headerValue, auth.IntentTokenPrefix) {
 					return handleIntentToken(c, next, headerValue)
 				}
+				method := groprometheus.AuthMethodJWT
 				ctx := c.Request().Context()
 				if auth.DefaultJWTIssuer == nil {
+					groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultUnavailable)
 					return echo.NewHTTPError(401, "Bearer authentication is not available.")
 				}
 				userInfo, err := auth.DefaultJWTIssuer.Verify(ctx, headerValue)
 				if err != nil {
+					groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultInvalid)
 					return echo.NewHTTPError(401, "Invalid token.")
 				}
 				logger.Debug("got discord user id", zap.String("DiscordUserID", userInfo.DiscordUserID))
 				discordUserID := userInfo.DiscordUserID
 				c.Set(CtxKeyIdentifier, discordUserID)
 
-				return rateLimitMiddleware(func(c echo.Context) error {
+				return withRateLimit(c, method, func(c echo.Context) error {
 					path := c.Request().URL.Path
 					if _, ok := bearerPathSkipGuildIDCheckMap[path]; ok {
+						groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultOK)
 						return next(&AuthContext{
 							Context: c,
 							UserID:  discordUserID,
@@ -246,18 +286,33 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 					}
 					guildID, err := verifyBearerGuild(c, discordUserID, "bearer auth")
 					if err != nil {
+						groprometheus.IncrementAPIAuth(method, guildCheckResult(err))
 						return err
 					}
 
+					groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultOK)
 					return next(&AuthContext{
 						Context: c,
 						UserID:  discordUserID,
 						GuildID: guildID,
 					})
-				})(c)
+				})
 			default:
+				groprometheus.IncrementAPIAuth(groprometheus.AuthMethodUnknown, groprometheus.AuthResultInvalid)
 				return echo.NewHTTPError(401, "Unsupported authentication type.")
 			}
 		}
 	}
+}
+
+// guildCheckResult maps a verifyBearerGuild error to a grocer_bot_api_auth_total result label.
+func guildCheckResult(err error) string {
+	if errors.Is(err, errIncorrectToken) {
+		return groprometheus.AuthResultGuildDenied
+	}
+	var he *echo.HTTPError
+	if errors.As(err, &he) && he.Code == http.StatusBadRequest {
+		return groprometheus.AuthResultGuildMissing
+	}
+	return groprometheus.AuthResultError
 }
