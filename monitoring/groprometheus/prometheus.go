@@ -56,6 +56,7 @@ const (
 // Values for the "result" label of grocer_bot_api_auth_total.
 const (
 	AuthResultOK             = "ok"
+	AuthResultMissing        = "missing"
 	AuthResultInvalid        = "invalid"
 	AuthResultExpired        = "expired"
 	AuthResultRouteForbidden = "route_forbidden"
@@ -63,8 +64,12 @@ const (
 	AuthResultUnavailable    = "unavailable"
 	AuthResultGuildMissing   = "guild_missing"
 	AuthResultGuildDenied    = "guild_denied"
-	AuthResultRateLimited    = "rate_limited"
-	AuthResultError          = "error"
+	// AuthResultDiscordSessionInvalid means the API credential was valid but Discord rejected the user's stored
+	// session during the guild check.
+	AuthResultDiscordSessionInvalid = "discord_session_invalid"
+	AuthResultDiscordRateLimited    = "discord_rate_limited"
+	AuthResultRateLimited           = "rate_limited"
+	AuthResultError                 = "error"
 )
 
 // SetDB sets the database connection for on-demand metrics
@@ -99,7 +104,7 @@ func IncrementAPIAuth(method, result string) {
 	apiAuthCounter.WithLabelValues(method, result).Inc()
 }
 
-// APIAuthCounter exposes the API authentication counter for tests.
+// APIAuthCounter exposes the API authentication counter. It exists for tests; record values with IncrementAPIAuth.
 func APIAuthCounter() *prometheus.CounterVec {
 	return apiAuthCounter
 }

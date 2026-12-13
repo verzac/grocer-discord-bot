@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/bwmarrin/discordgo"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
 	"github.com/verzac/grocer-discord-bot/auth"
@@ -79,7 +80,8 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 	rateLimitMiddleware := middleware.RateLimiterWithConfig(rateLimitCfg)
 
 	// withRateLimit runs inner behind the rate limiter and counts a rejection when the limiter stops the request
-	// before inner runs. Nested calls count once: the outer call sees inner as having run.
+	// before inner runs. Nested calls count once: the outer call sees inner as having run. The limiter also skips
+	// inner when the identifier extractor errors; the current extractor never does.
 	withRateLimit := func(c echo.Context, method string, inner echo.HandlerFunc) error {
 		ran := false
 		err := rateLimitMiddleware(func(c echo.Context) error {
@@ -203,7 +205,11 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 			authHeader := c.Request().Header.Get("Authorization")
 			headerType, headerValue, err := getHeaderTypeAndValue(authHeader)
 			if err != nil {
-				groprometheus.IncrementAPIAuth(groprometheus.AuthMethodUnknown, groprometheus.AuthResultInvalid)
+				result := groprometheus.AuthResultInvalid
+				if authHeader == "" {
+					result = groprometheus.AuthResultMissing
+				}
+				groprometheus.IncrementAPIAuth(groprometheus.AuthMethodUnknown, result)
 				return echo.NewHTTPError(401, err.Error())
 			}
 			switch headerType {
@@ -267,7 +273,11 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 				}
 				userInfo, err := auth.DefaultJWTIssuer.Verify(ctx, headerValue)
 				if err != nil {
-					groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultInvalid)
+					result := groprometheus.AuthResultInvalid
+					if errors.Is(err, jwt.ErrTokenExpired) {
+						result = groprometheus.AuthResultExpired
+					}
+					groprometheus.IncrementAPIAuth(method, result)
 					return echo.NewHTTPError(401, "Invalid token.")
 				}
 				logger.Debug("got discord user id", zap.String("DiscordUserID", userInfo.DiscordUserID))
@@ -311,8 +321,16 @@ func guildCheckResult(err error) string {
 		return groprometheus.AuthResultGuildDenied
 	}
 	var he *echo.HTTPError
-	if errors.As(err, &he) && he.Code == http.StatusBadRequest {
-		return groprometheus.AuthResultGuildMissing
+	if errors.As(err, &he) {
+		switch he.Code {
+		case http.StatusBadRequest:
+			return groprometheus.AuthResultGuildMissing
+		case http.StatusUnauthorized:
+			// guilds.Service.GetUserGuilds: Discord rejected the user's stored session.
+			return groprometheus.AuthResultDiscordSessionInvalid
+		case http.StatusTooManyRequests:
+			return groprometheus.AuthResultDiscordRateLimited
+		}
 	}
 	return groprometheus.AuthResultError
 }
