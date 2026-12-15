@@ -83,11 +83,11 @@ func runAuth(t *testing.T, repo *fakeIntentTokenRepo, method, path, authHeader s
 	if err == nil {
 		return rec.Code, nextCalled
 	}
-	var he *echo.HTTPError
-	if !errors.As(err, &he) {
+	var httpErr *echo.HTTPError
+	if !errors.As(err, &httpErr) {
 		t.Fatalf("unexpected non-HTTP error: %v", err)
 	}
-	return he.Code, nextCalled
+	return httpErr.Code, nextCalled
 }
 
 // authCount reads grocer_bot_api_auth_total for one label pair. The counter is package-global, so tests compare
@@ -258,9 +258,9 @@ func TestInvalidIntentTokensAreRateLimited(t *testing.T) {
 		err := h(e.NewContext(req, rec))
 		// Echo's rate limiter writes its 429 through c.Error and returns nil.
 		code := rec.Code
-		var he *echo.HTTPError
-		if errors.As(err, &he) {
-			code = he.Code
+		var httpErr *echo.HTTPError
+		if errors.As(err, &httpErr) {
+			code = httpErr.Code
 		} else if err != nil {
 			t.Fatalf("request %d: unexpected error %v", i, err)
 		}

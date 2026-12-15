@@ -41,6 +41,7 @@ const (
 
 var (
 	errIncorrectToken             = echo.NewHTTPError(403, "Forbidden.")
+	errInvalidToken               = echo.NewHTTPError(401, "Invalid token.")
 	bearerPathSkipGuildIDCheckMap = map[string]bool{
 		"/guilds":            false,
 		"/auth/logout":       false,
@@ -79,19 +80,23 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 	}
 	rateLimitMiddleware := middleware.RateLimiterWithConfig(rateLimitCfg)
 
-	// withRateLimit runs inner behind the rate limiter and counts a rejection when the limiter stops the request
-	// before inner runs. Nested calls count once: the outer call sees inner as having run. The limiter also skips
-	// inner when the identifier extractor errors; the current extractor never does.
-	withRateLimit := func(c echo.Context, method string, inner echo.HandlerFunc) error {
-		ran := false
-		err := rateLimitMiddleware(func(c echo.Context) error {
-			ran = true
-			return inner(c)
-		})(c)
-		if !ran {
-			groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultRateLimited)
+	// rateLimitMiddlewareWithMetrics wraps rateLimitMiddleware and counts a rejection for method when the limiter
+	// stops the request before next runs. Nested uses count once: the outer one sees next as having run. The limiter
+	// also skips next when the identifier extractor errors; the current extractor never does.
+	rateLimitMiddlewareWithMetrics := func(method string) echo.MiddlewareFunc {
+		return func(next echo.HandlerFunc) echo.HandlerFunc {
+			return func(c echo.Context) error {
+				ran := false
+				err := rateLimitMiddleware(func(c echo.Context) error {
+					ran = true
+					return next(c)
+				})(c)
+				if !ran {
+					groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultRateLimited)
+				}
+				return err
+			}
 		}
-		return err
 	}
 
 	// verifyBearerGuild resolves X-Guild-ID and checks that both the user and the bot are in that guild.
@@ -146,7 +151,7 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 		}
 		if auth.IntentTokensDisabled() {
 			groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultDisabled)
-			return echo.NewHTTPError(401, "Invalid token.")
+			return errInvalidToken
 		}
 		// Same guard as the JWT branch: without OAuth setup there is no Discord session service to check guilds with.
 		if auth.DefaultJWTIssuer == nil {
@@ -155,7 +160,7 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 		}
 		// The lookup runs inside the limiter keyed by client IP (no identifier is set yet), so invalid tokens are
 		// rate limited too. Accepted requests then also count against the per-user key shared with JWT requests.
-		return withRateLimit(c, method, func(c echo.Context) error {
+		return rateLimitMiddlewareWithMetrics(method)(func(c echo.Context) error {
 			ctx := c.Request().Context()
 			it, err := intentTokenRepo.FindByTokenHash(ctx, auth.HashIntentToken(token))
 			if err != nil {
@@ -165,16 +170,16 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 			}
 			if it == nil {
 				groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultInvalid)
-				return echo.NewHTTPError(401, "Invalid token.")
+				return errInvalidToken
 			}
 			if !time.Now().UTC().Before(it.ExpiresAt) {
 				groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultExpired)
-				return echo.NewHTTPError(401, "Invalid token.")
+				return errInvalidToken
 			}
 			discordUserID := it.DiscordUserID
 			c.Set(CtxKeyIdentifier, discordUserID)
 
-			return withRateLimit(c, method, func(c echo.Context) error {
+			return rateLimitMiddlewareWithMetrics(method)(func(c echo.Context) error {
 				guildID, err := verifyBearerGuild(c, discordUserID, "intent token auth")
 				if err != nil {
 					groprometheus.IncrementAPIAuth(method, guildCheckResult(err))
@@ -187,8 +192,8 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 					GuildID:       guildID,
 					IsIntentToken: true,
 				})
-			})
-		})
+			})(c)
+		})(c)
 	}
 
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
@@ -231,7 +236,7 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 				clientSecret := splitTokens[1]
 				c.Set(CtxKeyIdentifier, clientID)
 
-				return withRateLimit(c, method, func(c echo.Context) error {
+				return rateLimitMiddlewareWithMetrics(method)(func(c echo.Context) error {
 					apiClient, err := apiKeyRepo.GetApiClient(&models.ApiClient{
 						ClientID: clientID,
 					})
@@ -260,7 +265,7 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 						Context: c,
 						GuildID: guildID,
 					})
-				})
+				})(c)
 			case HeaderTypeBearer:
 				if strings.HasPrefix(headerValue, auth.IntentTokenPrefix) {
 					return handleIntentToken(c, next, headerValue)
@@ -278,13 +283,13 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 						result = groprometheus.AuthResultExpired
 					}
 					groprometheus.IncrementAPIAuth(method, result)
-					return echo.NewHTTPError(401, "Invalid token.")
+					return errInvalidToken
 				}
 				logger.Debug("got discord user id", zap.String("DiscordUserID", userInfo.DiscordUserID))
 				discordUserID := userInfo.DiscordUserID
 				c.Set(CtxKeyIdentifier, discordUserID)
 
-				return withRateLimit(c, method, func(c echo.Context) error {
+				return rateLimitMiddlewareWithMetrics(method)(func(c echo.Context) error {
 					path := c.Request().URL.Path
 					if _, ok := bearerPathSkipGuildIDCheckMap[path]; ok {
 						groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultOK)
@@ -306,7 +311,7 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 						UserID:  discordUserID,
 						GuildID: guildID,
 					})
-				})
+				})(c)
 			default:
 				groprometheus.IncrementAPIAuth(groprometheus.AuthMethodUnknown, groprometheus.AuthResultInvalid)
 				return echo.NewHTTPError(401, "Unsupported authentication type.")
@@ -320,9 +325,9 @@ func guildCheckResult(err error) string {
 	if errors.Is(err, errIncorrectToken) {
 		return groprometheus.AuthResultGuildDenied
 	}
-	var he *echo.HTTPError
-	if errors.As(err, &he) {
-		switch he.Code {
+	var httpErr *echo.HTTPError
+	if errors.As(err, &httpErr) {
+		switch httpErr.Code {
 		case http.StatusBadRequest:
 			return groprometheus.AuthResultGuildMissing
 		case http.StatusUnauthorized:
