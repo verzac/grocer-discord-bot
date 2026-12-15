@@ -34,6 +34,42 @@ var (
 		},
 		[]string{"command_name"},
 	)
+
+	// Counter to track API authentication outcomes by credential type
+	apiAuthCounter = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "grocer_bot_api_auth_total",
+			Help: "Total number of API authentication attempts by credential type and outcome",
+		},
+		[]string{"method", "result"},
+	)
+)
+
+// Values for the "method" label of grocer_bot_api_auth_total.
+const (
+	AuthMethodIntentToken = "intent_token"
+	AuthMethodJWT         = "jwt"
+	AuthMethodBasic       = "basic"
+	AuthMethodUnknown     = "unknown"
+)
+
+// Values for the "result" label of grocer_bot_api_auth_total.
+const (
+	AuthResultOK             = "ok"
+	AuthResultMissing        = "missing"
+	AuthResultInvalid        = "invalid"
+	AuthResultExpired        = "expired"
+	AuthResultRouteForbidden = "route_forbidden"
+	AuthResultDisabled       = "disabled"
+	AuthResultUnavailable    = "unavailable"
+	AuthResultGuildMissing   = "guild_missing"
+	AuthResultGuildDenied    = "guild_denied"
+	// AuthResultDiscordSessionInvalid means the API credential was valid but Discord rejected the user's stored
+	// session during the guild check.
+	AuthResultDiscordSessionInvalid = "discord_session_invalid"
+	AuthResultDiscordRateLimited    = "discord_rate_limited"
+	AuthResultRateLimited           = "rate_limited"
+	AuthResultError                 = "error"
 )
 
 // SetDB sets the database connection for on-demand metrics
@@ -63,6 +99,16 @@ func IncrementCommandInvocation(commandName string) {
 	commandInvocationCounter.WithLabelValues(commandName).Inc()
 }
 
+// IncrementAPIAuth increments the API authentication counter for a credential type and outcome
+func IncrementAPIAuth(method, result string) {
+	apiAuthCounter.WithLabelValues(method, result).Inc()
+}
+
+// APIAuthCounter exposes the API authentication counter. It exists for tests; record values with IncrementAPIAuth.
+func APIAuthCounter() *prometheus.CounterVec {
+	return apiAuthCounter
+}
+
 // InitMetrics initializes and registers all metrics
 func InitMetrics(logger *zap.Logger) {
 	logger = logger.Named("prometheus")
@@ -74,6 +120,7 @@ func InitMetrics(logger *zap.Logger) {
 	// Register the metrics with our custom registry
 	registry.MustRegister(discordServersGauge)
 	registry.MustRegister(commandInvocationCounter)
+	registry.MustRegister(apiAuthCounter)
 
 	// Register the on-demand collector if we have a database connection
 	if db != nil {

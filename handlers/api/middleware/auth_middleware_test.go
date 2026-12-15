@@ -9,9 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/labstack/echo/v4"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/verzac/grocer-discord-bot/auth"
 	"github.com/verzac/grocer-discord-bot/models"
+	"github.com/verzac/grocer-discord-bot/monitoring/groprometheus"
 	"github.com/verzac/grocer-discord-bot/repositories"
 	"go.uber.org/zap"
 )
@@ -80,11 +83,24 @@ func runAuth(t *testing.T, repo *fakeIntentTokenRepo, method, path, authHeader s
 	if err == nil {
 		return rec.Code, nextCalled
 	}
-	var he *echo.HTTPError
-	if !errors.As(err, &he) {
+	var httpErr *echo.HTTPError
+	if !errors.As(err, &httpErr) {
 		t.Fatalf("unexpected non-HTTP error: %v", err)
 	}
-	return he.Code, nextCalled
+	return httpErr.Code, nextCalled
+}
+
+// authCount reads grocer_bot_api_auth_total for one label pair. The counter is package-global, so tests compare
+// values before and after a request.
+func authCount(method, result string) float64 {
+	return testutil.ToFloat64(groprometheus.APIAuthCounter().WithLabelValues(method, result))
+}
+
+func assertAuthCountDelta(t *testing.T, method, result string, before, want float64) {
+	t.Helper()
+	if got := authCount(method, result) - before; got != want {
+		t.Fatalf("grocer_bot_api_auth_total{method=%q,result=%q} increased by %v, want %v", method, result, got, want)
+	}
 }
 
 func TestIntentTokenRejectedOutsidePostGroceries(t *testing.T) {
@@ -101,6 +117,7 @@ func TestIntentTokenRejectedOutsidePostGroceries(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
 			repo := newFakeIntentTokenRepo()
+			before := authCount(groprometheus.AuthMethodIntentToken, groprometheus.AuthResultRouteForbidden)
 			status, nextCalled := runAuth(t, repo, tc.method, tc.path, "Bearer "+validIntentToken)
 			if status != http.StatusForbidden || nextCalled {
 				t.Fatalf("got status %d nextCalled=%v, want 403 without next", status, nextCalled)
@@ -108,24 +125,32 @@ func TestIntentTokenRejectedOutsidePostGroceries(t *testing.T) {
 			if repo.lookups != 0 {
 				t.Fatalf("token should not be looked up for a disallowed route")
 			}
+			assertAuthCountDelta(t, groprometheus.AuthMethodIntentToken, groprometheus.AuthResultRouteForbidden, before, 1)
 		})
 	}
 }
 
 func TestIntentTokenUnknownOrExpired(t *testing.T) {
-	for _, token := range []string{"gbi_garbage", expiredIntentToken} {
-		t.Run(token, func(t *testing.T) {
+	cases := []struct{ token, result string }{
+		{"gbi_garbage", groprometheus.AuthResultInvalid},
+		{expiredIntentToken, groprometheus.AuthResultExpired},
+	}
+	for _, tc := range cases {
+		t.Run(tc.token, func(t *testing.T) {
 			repo := newFakeIntentTokenRepo()
-			status, nextCalled := runAuth(t, repo, http.MethodPost, "/groceries", "Bearer "+token)
+			before := authCount(groprometheus.AuthMethodIntentToken, tc.result)
+			status, nextCalled := runAuth(t, repo, http.MethodPost, "/groceries", "Bearer "+tc.token)
 			if status != http.StatusUnauthorized || nextCalled {
 				t.Fatalf("got status %d nextCalled=%v, want 401 without next", status, nextCalled)
 			}
+			assertAuthCountDelta(t, groprometheus.AuthMethodIntentToken, tc.result, before, 1)
 		})
 	}
 }
 
 func TestIntentTokenValidRunsGuildCheck(t *testing.T) {
 	repo := newFakeIntentTokenRepo()
+	before := authCount(groprometheus.AuthMethodIntentToken, groprometheus.AuthResultGuildMissing)
 	// No X-Guild-ID: the shared guild check runs and rejects with 400, the same as the JWT path.
 	status, nextCalled := runAuth(t, repo, http.MethodPost, "/groceries", "Bearer "+validIntentToken)
 	if status != http.StatusBadRequest || nextCalled {
@@ -134,21 +159,68 @@ func TestIntentTokenValidRunsGuildCheck(t *testing.T) {
 	if repo.lookups != 1 {
 		t.Fatalf("expected one token lookup, got %d", repo.lookups)
 	}
+	assertAuthCountDelta(t, groprometheus.AuthMethodIntentToken, groprometheus.AuthResultGuildMissing, before, 1)
 }
 
 func TestAuthPathExemptions(t *testing.T) {
 	repo := newFakeIntentTokenRepo()
+	before := authCount(groprometheus.AuthMethodUnknown, groprometheus.AuthResultMissing)
 	for _, path := range []string{"/auth/intent-token", "/auth/logout"} {
 		status, nextCalled := runAuth(t, repo, http.MethodPost, path, "")
 		if status != http.StatusUnauthorized || nextCalled {
 			t.Fatalf("%s: got status %d nextCalled=%v, want 401 without next", path, status, nextCalled)
 		}
 	}
+	assertAuthCountDelta(t, groprometheus.AuthMethodUnknown, groprometheus.AuthResultMissing, before, 2)
+
+	before = authCount(groprometheus.AuthMethodUnknown, groprometheus.AuthResultMissing)
 	for _, path := range []string{"/auth/token", "/auth/refresh"} {
 		status, nextCalled := runAuth(t, repo, http.MethodPost, path, "")
 		if status != http.StatusOK || !nextCalled {
 			t.Fatalf("%s: got status %d nextCalled=%v, want pass-through", path, status, nextCalled)
 		}
+	}
+	// Paths exempt from auth are not counted.
+	assertAuthCountDelta(t, groprometheus.AuthMethodUnknown, groprometheus.AuthResultMissing, before, 0)
+}
+
+func TestJWTExpiredCountsAsExpired(t *testing.T) {
+	claims := auth.UserJWTClaims{RegisteredClaims: jwt.RegisteredClaims{
+		Subject:   "user-1",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(-time.Minute)),
+	}}
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte("test-signing-key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	before := authCount(groprometheus.AuthMethodJWT, groprometheus.AuthResultExpired)
+	status, nextCalled := runAuth(t, newFakeIntentTokenRepo(), http.MethodGet, "/grocery-lists", "Bearer "+token)
+	if status != http.StatusUnauthorized || nextCalled {
+		t.Fatalf("got status %d nextCalled=%v, want 401 without next", status, nextCalled)
+	}
+	assertAuthCountDelta(t, groprometheus.AuthMethodJWT, groprometheus.AuthResultExpired, before, 1)
+}
+
+func TestGuildCheckResult(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"not a member", errIncorrectToken, groprometheus.AuthResultGuildDenied},
+		{"no guild header", echo.NewHTTPError(http.StatusBadRequest, "X-Guild-ID header is required."), groprometheus.AuthResultGuildMissing},
+		{"discord session invalid", echo.NewHTTPError(http.StatusUnauthorized, "Discord session expired"), groprometheus.AuthResultDiscordSessionInvalid},
+		{"discord rate limited", echo.NewHTTPError(http.StatusTooManyRequests, "Discord rate limit exceeded"), groprometheus.AuthResultDiscordRateLimited},
+		{"discord unreachable", echo.NewHTTPError(http.StatusBadGateway, "Could not reach Discord."), groprometheus.AuthResultError},
+		{"non-HTTP error", errors.New("boom"), groprometheus.AuthResultError},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := guildCheckResult(tc.err); got != tc.want {
+				t.Fatalf("guildCheckResult(%v) = %q, want %q", tc.err, got, tc.want)
+			}
+		})
 	}
 }
 
@@ -158,6 +230,7 @@ func TestIntentTokenWithoutOAuthSetup(t *testing.T) {
 	t.Cleanup(func() { auth.DefaultJWTIssuer = issuer })
 
 	repo := newFakeIntentTokenRepo()
+	before := authCount(groprometheus.AuthMethodIntentToken, groprometheus.AuthResultUnavailable)
 	status, nextCalled := runAuth(t, repo, http.MethodPost, "/groceries", "Bearer "+validIntentToken)
 	if status != http.StatusUnauthorized || nextCalled {
 		t.Fatalf("got status %d nextCalled=%v, want 401 without next", status, nextCalled)
@@ -165,6 +238,7 @@ func TestIntentTokenWithoutOAuthSetup(t *testing.T) {
 	if repo.lookups != 0 {
 		t.Fatalf("token should not be looked up without OAuth setup")
 	}
+	assertAuthCountDelta(t, groprometheus.AuthMethodIntentToken, groprometheus.AuthResultUnavailable, before, 1)
 }
 
 func TestInvalidIntentTokensAreRateLimited(t *testing.T) {
@@ -175,6 +249,8 @@ func TestInvalidIntentTokensAreRateLimited(t *testing.T) {
 	})
 	const requests = 40
 	limited := 0
+	limitedBefore := authCount(groprometheus.AuthMethodIntentToken, groprometheus.AuthResultRateLimited)
+	invalidBefore := authCount(groprometheus.AuthMethodIntentToken, groprometheus.AuthResultInvalid)
 	for i := 0; i < requests; i++ {
 		req := httptest.NewRequest(http.MethodPost, "/groceries", nil)
 		req.Header.Set("Authorization", "Bearer gbi_garbage")
@@ -182,9 +258,9 @@ func TestInvalidIntentTokensAreRateLimited(t *testing.T) {
 		err := h(e.NewContext(req, rec))
 		// Echo's rate limiter writes its 429 through c.Error and returns nil.
 		code := rec.Code
-		var he *echo.HTTPError
-		if errors.As(err, &he) {
-			code = he.Code
+		var httpErr *echo.HTTPError
+		if errors.As(err, &httpErr) {
+			code = httpErr.Code
 		} else if err != nil {
 			t.Fatalf("request %d: unexpected error %v", i, err)
 		}
@@ -202,12 +278,15 @@ func TestInvalidIntentTokensAreRateLimited(t *testing.T) {
 	if repo.lookups+limited != requests {
 		t.Fatalf("rate-limited requests must not reach the token lookup: lookups=%d limited=%d", repo.lookups, limited)
 	}
+	assertAuthCountDelta(t, groprometheus.AuthMethodIntentToken, groprometheus.AuthResultRateLimited, limitedBefore, float64(limited))
+	assertAuthCountDelta(t, groprometheus.AuthMethodIntentToken, groprometheus.AuthResultInvalid, invalidBefore, float64(repo.lookups))
 }
 
 func TestIntentTokensDisabled(t *testing.T) {
 	t.Setenv("DISABLE_INTENT_TOKENS", "true")
 
 	repo := newFakeIntentTokenRepo()
+	before := authCount(groprometheus.AuthMethodIntentToken, groprometheus.AuthResultDisabled)
 	status, nextCalled := runAuth(t, repo, http.MethodPost, "/groceries", "Bearer "+validIntentToken)
 	if status != http.StatusUnauthorized || nextCalled {
 		t.Fatalf("got status %d nextCalled=%v, want 401 without next", status, nextCalled)
@@ -215,6 +294,7 @@ func TestIntentTokensDisabled(t *testing.T) {
 	if repo.lookups != 0 {
 		t.Fatalf("token should not be looked up while intent tokens are disabled")
 	}
+	assertAuthCountDelta(t, groprometheus.AuthMethodIntentToken, groprometheus.AuthResultDisabled, before, 1)
 
 	status, _ = runAuth(t, repo, http.MethodGet, "/grocery-lists", "Bearer "+validIntentToken)
 	if status != http.StatusForbidden {
