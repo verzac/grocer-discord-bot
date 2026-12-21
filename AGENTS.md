@@ -2,6 +2,12 @@
 
 A Discord bot that maintains grocery lists per-guild, using Go, discordgo, GORM, SQLite, and Echo v4. The `/docs` subfolder is an independent Docusaurus site.
 
+## Pull requests
+
+- Format PR titles as semantic commits: `type(optional-scope): summary`, e.g. `feat(api): add new thingy to foo`. Types: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `ci`, `chore`.
+- Use `.github/PULL_REQUEST_TEMPLATE.md` for the PR body. GitHub does not apply it to PRs created through the API, so read the file and fill in every section following its comments.
+- If the why of the change is missing or unclear, ask the human before opening the PR. Do not infer it from the diff.
+
 ## Cursor Cloud specific instructions
 
 ### Go bot (main service)
