@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/bwmarrin/discordgo"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	"github.com/verzac/grocer-discord-bot/monitoring/groprometheus"
 )
 
 func ready(ids ...string) *discordgo.Ready {
@@ -114,4 +116,23 @@ func TestBotGuilds_ConcurrentReads(t *testing.T) {
 	}
 	wg.Wait()
 	assertInGuild(t, s, "1", true)
+}
+
+func TestBotGuilds_UpdatesServerCountMetric(t *testing.T) {
+	assertCount := func(want float64) {
+		t.Helper()
+		if got := testutil.ToFloat64(groprometheus.DiscordServersGauge()); got != want {
+			t.Fatalf("server count metric = %v, want %v", got, want)
+		}
+	}
+
+	s := &GuildsServiceImpl{}
+	s.ApplyReady(ready("1"))
+	assertCount(1)
+	s.ApplyGuildCreate(guildCreate("2"))
+	assertCount(2)
+	s.ApplyGuildDelete(guildDelete("2", true))
+	assertCount(2)
+	s.ApplyGuildDelete(guildDelete("2", false))
+	assertCount(1)
 }

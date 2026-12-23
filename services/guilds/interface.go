@@ -18,8 +18,8 @@ type GuildsService interface {
 	ResetGuild(ctx context.Context, guildID string) error
 	GetUserGuilds(ctx context.Context, userID string) ([]dto.UserGuild, error)
 	ApplyReady(r *discordgo.Ready)
-	ApplyGuildCreate(g *discordgo.GuildCreate) bool
-	ApplyGuildDelete(g *discordgo.GuildDelete) bool
+	ApplyGuildCreate(g *discordgo.GuildCreate) (joined bool)
+	ApplyGuildDelete(g *discordgo.GuildDelete) (left bool)
 	IsBotInGuild(guildID string) (bool, error)
 	BotGuildCount() int
 	BotGuildIDs() []string

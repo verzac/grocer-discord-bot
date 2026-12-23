@@ -96,6 +96,11 @@ func UpdateDiscordServers(count int) {
 	discordServersGauge.Set(float64(count))
 }
 
+// DiscordServersGauge exposes the Discord servers gauge. It exists for tests; set it with UpdateDiscordServers.
+func DiscordServersGauge() prometheus.Gauge {
+	return discordServersGauge
+}
+
 // IncrementCommandInvocation increments the counter for a specific command
 func IncrementCommandInvocation(commandName string) {
 	commandInvocationCounter.WithLabelValues(commandName).Inc()
