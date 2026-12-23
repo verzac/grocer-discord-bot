@@ -1,7 +1,6 @@
 package guildconfig
 
 import (
-	"github.com/bwmarrin/discordgo"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
@@ -11,7 +10,7 @@ var (
 )
 
 type GuildConfigService interface {
-	InitialiseGuildConfig(s *discordgo.Session)
+	InitialiseGuildConfig()
 }
 
 type GuildConfigServiceImpl struct {

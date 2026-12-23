@@ -120,11 +120,9 @@ func main() {
 	// Run handlers in gateway order so that server membership is applied correctly. Wrap every other handler in
 	// handlers.Async so that it doesn't block the gateway.
 	d.SyncEvents = true
-	// IntentsGuilds sends channel, thread and role events that nothing reads from discordgo's state.
-	d.State.TrackChannels = false
-	d.State.TrackThreads = false
-	d.State.TrackThreadMembers = false
-	d.State.TrackRoles = false
+	// Don't keep every server's channels, roles and emojis in memory. State.User is still set, but State.Guilds is empty:
+	// use guilds.Service instead.
+	d.StateEnabled = false
 	logger.Info(fmt.Sprintf("Using %s\n", dsn))
 	db = dbUtils.Setup(dsn, logger.Named("db"), GroBotVersion)
 	services.InitServices(db, logger.Named("service"), d)
@@ -186,7 +184,7 @@ func main() {
 			logger.Error(err.Error())
 		}
 
-		guildconfig.Service.InitialiseGuildConfig(s)
+		guildconfig.Service.InitialiseGuildConfig()
 	}))
 
 	// Track when bot joins a server

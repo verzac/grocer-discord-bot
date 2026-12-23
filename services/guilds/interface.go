@@ -22,6 +22,7 @@ type GuildsService interface {
 	ApplyGuildDelete(g *discordgo.GuildDelete) bool
 	IsBotInGuild(guildID string) (bool, error)
 	BotGuildCount() int
+	BotGuildIDs() []string
 }
 
 type GuildsServiceImpl struct {

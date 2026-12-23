@@ -1,6 +1,9 @@
 package guilds
 
 import (
+	"maps"
+	"slices"
+
 	"github.com/bwmarrin/discordgo"
 	"github.com/labstack/echo/v4"
 )
@@ -68,4 +71,10 @@ func (s *GuildsServiceImpl) BotGuildCount() int {
 	s.botGuildsMu.RLock()
 	defer s.botGuildsMu.RUnlock()
 	return len(s.botGuildIDs)
+}
+
+func (s *GuildsServiceImpl) BotGuildIDs() []string {
+	s.botGuildsMu.RLock()
+	defer s.botGuildsMu.RUnlock()
+	return slices.Collect(maps.Keys(s.botGuildIDs))
 }
