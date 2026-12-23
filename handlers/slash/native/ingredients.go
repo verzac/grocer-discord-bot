@@ -54,9 +54,8 @@ func handleIngredients(c *NativeSlashHandlingContext) {
 	}
 
 	// Discord requires an initial interaction response within ~3s; the deferred ack above satisfies that.
-	// The n8n request and FollowupMessageCreate may take ~10s+. discordgo already runs AddHandler callbacks
-	// on their own goroutine when Session.SyncEvents is false (the default; see Session.handle in event.go),
-	// so this blocking work does not stall the WebSocket read loop—only this handler's goroutine.
+	// The n8n request and FollowupMessageCreate may take ~10s+. The interaction handler is wrapped in
+	// handlers.Async, so this blocking work does not stall the WebSocket read loop—only this handler's goroutine.
 
 	// separate context as it is _technically_ async (the outer context may still have a timeout)
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)

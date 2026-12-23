@@ -481,7 +481,7 @@ func Register(sess *discordgo.Session, db *gorm.DB, logger *zap.Logger, grobotVe
 			createdCommandsMap[targetGuildID] = createdCommands
 		}
 	}
-	cleanupHandler := sess.AddHandler(func(s *discordgo.Session, i *discordgo.InteractionCreate) {
+	cleanupHandler := sess.AddHandler(handlers.Async(func(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		defer handlers.Recover(logger)
 
 		// 1. check if it's a modal submission first
@@ -569,7 +569,7 @@ func Register(sess *discordgo.Session, db *gorm.DB, logger *zap.Logger, grobotVe
 				handler.LogError(err)
 			}
 		}
-	})
+	}))
 
 	// cleanup handler
 	return func(useAllCommands bool) error {

@@ -2,7 +2,9 @@ package guilds
 
 import (
 	"context"
+	"sync"
 
+	"github.com/bwmarrin/discordgo"
 	"github.com/verzac/grocer-discord-bot/dto"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -15,11 +17,19 @@ var (
 type GuildsService interface {
 	ResetGuild(ctx context.Context, guildID string) error
 	GetUserGuilds(ctx context.Context, userID string) ([]dto.UserGuild, error)
+	ApplyReady(r *discordgo.Ready)
+	ApplyGuildCreate(g *discordgo.GuildCreate) bool
+	ApplyGuildDelete(g *discordgo.GuildDelete) bool
+	IsBotInGuild(guildID string) (bool, error)
+	BotGuildCount() int
 }
 
 type GuildsServiceImpl struct {
 	db     *gorm.DB
 	logger *zap.Logger
+
+	botGuildsMu sync.RWMutex
+	botGuildIDs map[string]struct{} // nil until the first READY
 }
 
 func Init(db *gorm.DB, logger *zap.Logger) {

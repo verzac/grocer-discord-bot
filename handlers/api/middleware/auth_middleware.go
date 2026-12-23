@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
@@ -61,7 +60,7 @@ var (
 	}
 )
 
-func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo repositories.IntentTokenRepository, logger *zap.Logger, grobotVersion string, discordSess *discordgo.Session) echo.MiddlewareFunc {
+func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo repositories.IntentTokenRepository, logger *zap.Logger, grobotVersion string) echo.MiddlewareFunc {
 	logger = logger.Named("middleware.auth")
 	rateLimiterStore := middleware.NewRateLimiterMemoryStoreWithConfig(
 		middleware.RateLimiterMemoryStoreConfig{Rate: 10, Burst: 0, ExpiresIn: 30 * time.Second},
@@ -106,9 +105,6 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 		if guildID == "" {
 			return "", echo.NewHTTPError(400, "X-Guild-ID header is required.")
 		}
-		if discordSess == nil {
-			return "", echo.NewHTTPError(500, "Cannot verify token.")
-		}
 
 		// is the user in the guild?
 		userGuilds, err := guilds.Service.GetUserGuilds(c.Request().Context(), discordUserID)
@@ -128,12 +124,9 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 		}
 
 		// is the bot in the guild?
-		botInGuild := false
-		for _, g := range discordSess.State.Guilds {
-			if g != nil && g.ID == guildID {
-				botInGuild = true
-				break
-			}
+		botInGuild, err := guilds.Service.IsBotInGuild(guildID)
+		if err != nil {
+			return "", err
 		}
 		if !botInGuild {
 			logger.Debug(logPrefix+": bot is not in guild", zap.String("guildID", guildID))
@@ -324,6 +317,9 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 func guildCheckResult(err error) string {
 	if errors.Is(err, errIncorrectToken) {
 		return groprometheus.AuthResultGuildDenied
+	}
+	if errors.Is(err, guilds.ErrBotGuildsNotReady) {
+		return groprometheus.AuthResultBotNotReady
 	}
 	var httpErr *echo.HTTPError
 	if errors.As(err, &httpErr) {

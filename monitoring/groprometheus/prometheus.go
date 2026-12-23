@@ -64,6 +64,8 @@ const (
 	AuthResultUnavailable    = "unavailable"
 	AuthResultGuildMissing   = "guild_missing"
 	AuthResultGuildDenied    = "guild_denied"
+	// AuthResultBotNotReady means Discord has not sent the bot's server list yet, so the guild check could not run.
+	AuthResultBotNotReady = "bot_not_ready"
 	// AuthResultDiscordSessionInvalid means the API credential was valid but Discord rejected the user's stored
 	// session during the guild check.
 	AuthResultDiscordSessionInvalid = "discord_session_invalid"
