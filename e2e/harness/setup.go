@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -99,27 +100,33 @@ func (tss *TestSuiteSession) RecoverFromPanic() {
 // RecoverTestPanic is like RecoverFromPanic but ends the test with t.Fatalf instead of re-panicking.
 // Re-panicking from a test goroutine can prevent testing from unblocking t.Run, so m.Run() never
 // returns and TestMain cannot observe failure or retry (see go.dev/issue/41479).
+// It leaves the Discord session open because later tests share it; TestMain cleans it up.
 func (tss *TestSuiteSession) RecoverTestPanic(t *testing.T) {
 	t.Helper()
 	if r := recover(); r != nil {
-		log.Println("Detected panic. Cleaning up session before failing test.")
-		tss.Cleanup()
+		log.Println("Detected panic. Failing test.")
 		t.Fatalf("%v", r)
 	}
 }
 
 func (tss *TestSuiteSession) AwaitTesteeReadiness() {
-	readyChan := make(chan bool)
+	readyChan := make(chan struct{}, 1)
+	markReady := func() {
+		select {
+		case readyChan <- struct{}{}:
+		default: // already marked as ready
+		}
+	}
 	removePresenceHandler := tss.d.AddHandler(func(s *discordgo.Session, p *discordgo.PresenceUpdate) {
 		if p.User.ID == tss.testeeClientID && p.Status == discordgo.StatusOnline {
-			readyChan <- true
+			markReady()
 		}
 	})
 	defer removePresenceHandler()
 	removeGuildChunkHandler := tss.d.AddHandler(func(s *discordgo.Session, gc *discordgo.GuildMembersChunk) {
 		for _, p := range gc.Presences {
 			if p.User.ID == tss.testeeClientID && p.Status == discordgo.StatusOnline {
-				readyChan <- true
+				markReady()
 			}
 		}
 	})
@@ -147,27 +154,47 @@ func (tss *TestSuiteSession) ClientUserID() string {
 	return tss.d.State.User.ID
 }
 
+// SendAndAwaitReply sends a command to the tested bot and returns the bot's first message after it.
 func (tss *TestSuiteSession) SendAndAwaitReply(msg string) *discordgo.Message {
-	// test that GroBot should work when mentioned (plus prod only accepts message commands if the bot is mentioned, so this is useful for the healthcheck)
-	_, err := tss.d.ChannelMessageSend(tss.channelID, fmt.Sprintf("<@%s> %s", tss.testeeClientID, msg))
-	if err != nil {
-		panic(err)
-	}
-	return tss.AwaitReply()
-}
-
-func (tss *TestSuiteSession) AwaitReply() *discordgo.Message {
-	replyChan := make(chan *discordgo.Message)
+	// Listen before sending: the reply can arrive over the gateway before ChannelMessageSend returns,
+	// and discordgo drops events that have no handler.
+	replyChan := make(chan *discordgo.Message, 16)
 	remove := tss.d.AddHandler(func(s *discordgo.Session, m *discordgo.MessageCreate) {
-		if m.Author.ID == tss.testeeClientID {
-			replyChan <- m.Message
+		if m.Author.ID != tss.testeeClientID || m.ChannelID != tss.channelID {
+			return
+		}
+		select {
+		case replyChan <- m.Message:
+		default: // never block the handler's goroutine
 		}
 	})
 	defer remove()
-	select {
-	case res := <-replyChan:
-		return res
-	case <-time.After(10 * time.Second):
-		panic(errReplyTimeout.Error())
+
+	// test that GroBot should work when mentioned (plus prod only accepts message commands if the bot is mentioned, so this is useful for the healthcheck)
+	sent, err := tss.d.ChannelMessageSend(tss.channelID, fmt.Sprintf("<@%s> %s", tss.testeeClientID, msg))
+	if err != nil {
+		panic(err)
 	}
+	sentID := parseSnowflake(sent.ID)
+	timeout := time.After(10 * time.Second)
+	for {
+		select {
+		case res := <-replyChan:
+			// The bot's replies don't reference the command, so use the time-ordered IDs to skip
+			// late replies to earlier commands.
+			if parseSnowflake(res.ID) > sentID {
+				return res
+			}
+		case <-timeout:
+			panic(fmt.Sprintf("%v to %q", errReplyTimeout, msg))
+		}
+	}
+}
+
+func parseSnowflake(id string) uint64 {
+	n, err := strconv.ParseUint(id, 10, 64)
+	if err != nil {
+		panic(err)
+	}
+	return n
 }
