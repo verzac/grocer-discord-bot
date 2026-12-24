@@ -23,6 +23,7 @@ import (
 	"github.com/verzac/grocer-discord-bot/monitoring/groprometheus"
 	"github.com/verzac/grocer-discord-bot/services"
 	"github.com/verzac/grocer-discord-bot/services/guildconfig"
+	"github.com/verzac/grocer-discord-bot/services/guilds"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
@@ -116,6 +117,11 @@ func main() {
 		panic(err)
 	}
 	d.ShouldReconnectOnError = true
+	// Run handlers in gateway order so that server membership is applied correctly. Handlers that are
+	// slow or use the session must start their own goroutine, otherwise they block the gateway.
+	d.SyncEvents = true
+	// Don't keep every server's channels, roles and emojis in memory. State.User is still set.
+	d.StateEnabled = false
 	logger.Info(fmt.Sprintf("Using %s\n", dsn))
 	db = dbUtils.Setup(dsn, logger.Named("db"), GroBotVersion)
 	services.InitServices(db, logger.Named("service"), d)
@@ -131,9 +137,16 @@ func main() {
 		}
 	}()
 	logger.Info("Setting up discordgo...")
-	d.AddHandler(onMessage)
+	d.AddHandler(func(s *discordgo.Session, m *discordgo.MessageCreate) {
+		go onMessage(s, m)
+	})
 
 	d.AddHandler(func(s *discordgo.Session, r *discordgo.Ready) {
+		guilds.Service.ApplyReady(r)
+		logger.Info("Updated Discord servers count", zap.Int("serverCount", guilds.Service.BotGuildCount()))
+	})
+
+	onReady := func(s *discordgo.Session, r *discordgo.Ready) {
 		logger := logger.Named("activity")
 		buildTimestampStr, err := strconv.ParseInt(BuildTimestamp, 10, 64)
 		if err != nil {
@@ -171,29 +184,32 @@ func main() {
 			logger.Error(err.Error())
 		}
 
-		// Update server count metric on ready
-		serverCount := handlers.UpdateServerCountMetric(s)
-		logger.Info("Updated Discord servers count", zap.Int("serverCount", serverCount))
-
-		guildconfig.Service.InitialiseGuildConfig(s)
+		guildconfig.Service.InitialiseGuildConfig()
+	}
+	d.AddHandler(func(s *discordgo.Session, r *discordgo.Ready) {
+		go onReady(s, r)
 	})
 
 	// Track when bot joins a server
 	d.AddHandler(func(s *discordgo.Session, g *discordgo.GuildCreate) {
-		serverCount := handlers.UpdateServerCountMetric(s)
+		if joined := guilds.Service.ApplyGuildCreate(g); !joined {
+			return
+		}
 		logger.Info("Bot joined Discord server",
 			zap.String("guildID", g.ID),
 			zap.String("guildName", g.Name),
-			zap.Int("totalServers", serverCount))
+			zap.Int("totalServers", guilds.Service.BotGuildCount()))
 	})
 
 	// Track when bot leaves a server
 	d.AddHandler(func(s *discordgo.Session, g *discordgo.GuildDelete) {
-		serverCount := handlers.UpdateServerCountMetric(s)
+		if left := guilds.Service.ApplyGuildDelete(g); !left {
+			return
+		}
 		logger.Info("Bot left Discord server",
 			zap.String("guildID", g.ID),
 			zap.String("guildName", g.Name),
-			zap.Int("totalServers", serverCount))
+			zap.Int("totalServers", guilds.Service.BotGuildCount()))
 	})
 
 	// track discord websocket disconnects
@@ -201,7 +217,7 @@ func main() {
 		logger.Warn("Discord websocket disconnected")
 	})
 
-	d.Identify.Intents = discordgo.IntentsGuildMessages
+	d.Identify.Intents = discordgo.IntentsGuilds | discordgo.IntentsGuildMessages
 	if err := d.Open(); err != nil {
 		panic(err)
 	}

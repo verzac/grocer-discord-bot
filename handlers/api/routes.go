@@ -87,7 +87,7 @@ func RegisterAndStart(logger *zap.Logger, db *gorm.DB, grobotVersion string, dis
 	if auth.IntentTokensDisabled() {
 		logger.Warn("Intent tokens are disabled (DISABLE_INTENT_TOKENS=true): minting returns 403 and existing tokens are rejected.")
 	}
-	e.Use(apimw.AuthMiddleware(apiClientRepo, intentTokenRepo, logger, grobotVersion, discordSess))
+	e.Use(apimw.AuthMiddleware(apiClientRepo, intentTokenRepo, logger, grobotVersion))
 
 	if oauthSetup := auth.LoadOAuthSetup(logger); oauthSetup != nil {
 		auth.InitDefaultJWTIssuer(logger)
@@ -97,7 +97,7 @@ func RegisterAndStart(logger *zap.Logger, db *gorm.DB, grobotVersion string, dis
 		if demo.Service != nil {
 			routeauth.RegisterDemoLogin(e, logger, demo.Service)
 		}
-		routeguilds.Register(e, discordSess)
+		routeguilds.Register(e)
 	}
 
 	if grobotVersion == config.GrobotVersionLocal {

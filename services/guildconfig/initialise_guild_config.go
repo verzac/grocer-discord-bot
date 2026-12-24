@@ -1,13 +1,13 @@
 package guildconfig
 
 import (
-	"github.com/bwmarrin/discordgo"
 	"github.com/verzac/grocer-discord-bot/models"
 	"github.com/verzac/grocer-discord-bot/repositories"
+	"github.com/verzac/grocer-discord-bot/services/guilds"
 	"go.uber.org/zap"
 )
 
-func (s *GuildConfigServiceImpl) InitialiseGuildConfig(sess *discordgo.Session) {
+func (s *GuildConfigServiceImpl) InitialiseGuildConfig() {
 	tx := s.db.Begin()
 	defer tx.Rollback()
 
@@ -29,21 +29,21 @@ func (s *GuildConfigServiceImpl) InitialiseGuildConfig(sess *discordgo.Session) 
 	s.logger.Info("Initialising guild config for existing servers (if needed).")
 
 	// Get all guilds the bot is in
-	guilds := sess.State.Guilds
+	guildIDs := guilds.Service.BotGuildIDs()
 
 	initializedCount := 0
-	for _, guild := range guilds {
+	for _, guildID := range guildIDs {
 		// Check if guild config already exists
-		existingConfig, err := guildConfigRepository.Get(guild.ID)
+		existingConfig, err := guildConfigRepository.Get(guildID)
 		if err != nil {
-			s.logger.Error("Failed to check existing guild config", zap.String("guildID", guild.ID), zap.Error(err))
+			s.logger.Error("Failed to check existing guild config", zap.String("guildID", guildID), zap.Error(err))
 			break
 		}
 
 		// If no config exists, create a default one
 		if existingConfig == nil {
 			existingConfig = &models.GuildConfig{
-				GuildID: guild.ID,
+				GuildID: guildID,
 			}
 
 			initializedCount++
@@ -54,12 +54,12 @@ func (s *GuildConfigServiceImpl) InitialiseGuildConfig(sess *discordgo.Session) 
 
 		// persist the final one
 		if err := guildConfigRepository.Put(existingConfig); err != nil {
-			s.logger.Error("Failed to create default guild config", zap.String("guildID", guild.ID), zap.Error(err))
+			s.logger.Error("Failed to create default guild config", zap.String("guildID", guildID), zap.Error(err))
 			break
 		}
 	}
 
-	s.logger.Info("Guild config initialization completed", zap.Int("initializedCount", initializedCount), zap.Int("totalGuilds", len(guilds)))
+	s.logger.Info("Guild config initialization completed", zap.Int("initializedCount", initializedCount), zap.Int("totalGuilds", len(guildIDs)))
 
 	// Set the flag to indicate we've completed initialization
 	if err := globalFlagRepository.SetFlag("has_init_guild_configs", "true"); err != nil {

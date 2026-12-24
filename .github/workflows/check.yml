@@ -12,6 +12,16 @@ on:
       - ".github/workflows/docs.yml"
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v4
+        with:
+          go-version: "1.26.4"
+      - uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.12.2
   docker_build:
     runs-on: ubuntu-latest
     steps:

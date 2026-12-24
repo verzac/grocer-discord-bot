@@ -9,13 +9,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bwmarrin/discordgo"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/labstack/echo/v4"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/verzac/grocer-discord-bot/auth"
+	"github.com/verzac/grocer-discord-bot/dto"
 	"github.com/verzac/grocer-discord-bot/models"
 	"github.com/verzac/grocer-discord-bot/monitoring/groprometheus"
 	"github.com/verzac/grocer-discord-bot/repositories"
+	"github.com/verzac/grocer-discord-bot/services/guilds"
 	"go.uber.org/zap"
 )
 
@@ -66,16 +69,19 @@ func TestMain(m *testing.M) {
 
 // runAuth runs AuthMiddleware for one request and reports the HTTP status the middleware chose
 // (200 if it called next).
-func runAuth(t *testing.T, repo *fakeIntentTokenRepo, method, path, authHeader string) (status int, nextCalled bool) {
+func runAuth(t *testing.T, repo *fakeIntentTokenRepo, method, path, authHeader string, guildID ...string) (status int, nextCalled bool) {
 	t.Helper()
 	e := echo.New()
 	req := httptest.NewRequest(method, path, nil)
 	if authHeader != "" {
 		req.Header.Set("Authorization", authHeader)
 	}
+	if len(guildID) > 0 {
+		req.Header.Set(HeaderXGuildID, guildID[0])
+	}
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
-	h := AuthMiddleware(nil, repo, zap.NewNop(), "test", nil)(func(c echo.Context) error {
+	h := AuthMiddleware(nil, repo, zap.NewNop(), "test")(func(c echo.Context) error {
 		nextCalled = true
 		return c.NoContent(http.StatusOK)
 	})
@@ -162,6 +168,57 @@ func TestIntentTokenValidRunsGuildCheck(t *testing.T) {
 	assertAuthCountDelta(t, groprometheus.AuthMethodIntentToken, groprometheus.AuthResultGuildMissing, before, 1)
 }
 
+// fakeGuildsService tracks bot servers for real and stubs the user's servers.
+type fakeGuildsService struct {
+	guilds.GuildsServiceImpl
+}
+
+func (f *fakeGuildsService) GetUserGuilds(ctx context.Context, userID string) ([]dto.UserGuild, error) {
+	return []dto.UserGuild{{ID: "1"}, {ID: "2"}}, nil
+}
+
+func TestBearerGuildCheckBotMembership(t *testing.T) {
+	jwtToken, err := auth.DefaultJWTIssuer.Issue(context.Background(), "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready := &discordgo.Ready{Guilds: []*discordgo.Guild{{ID: "1", Unavailable: true}}}
+	cases := []struct {
+		name    string
+		ready   *discordgo.Ready
+		guildID string
+		status  int
+		result  string
+	}{
+		{"not ready", nil, "1", http.StatusServiceUnavailable, groprometheus.AuthResultBotNotReady},
+		{"bot in guild", ready, "1", http.StatusOK, groprometheus.AuthResultOK},
+		{"bot not in guild", ready, "2", http.StatusForbidden, groprometheus.AuthResultGuildDenied},
+	}
+	tokens := map[string]string{
+		groprometheus.AuthMethodJWT:         jwtToken,
+		groprometheus.AuthMethodIntentToken: validIntentToken,
+	}
+	for _, tc := range cases {
+		for method, token := range tokens {
+			t.Run(tc.name+" "+method, func(t *testing.T) {
+				svc := &fakeGuildsService{}
+				if tc.ready != nil {
+					svc.ApplyReady(tc.ready)
+				}
+				guilds.Service = svc
+				t.Cleanup(func() { guilds.Service = nil })
+
+				before := authCount(method, tc.result)
+				status, nextCalled := runAuth(t, newFakeIntentTokenRepo(), http.MethodPost, "/groceries", "Bearer "+token, tc.guildID)
+				if status != tc.status || nextCalled != (tc.status == http.StatusOK) {
+					t.Fatalf("got status %d nextCalled=%v, want %d", status, nextCalled, tc.status)
+				}
+				assertAuthCountDelta(t, method, tc.result, before, 1)
+			})
+		}
+	}
+}
+
 func TestAuthPathExemptions(t *testing.T) {
 	repo := newFakeIntentTokenRepo()
 	before := authCount(groprometheus.AuthMethodUnknown, groprometheus.AuthResultMissing)
@@ -209,6 +266,7 @@ func TestGuildCheckResult(t *testing.T) {
 		want string
 	}{
 		{"not a member", errIncorrectToken, groprometheus.AuthResultGuildDenied},
+		{"bot not ready", guilds.ErrBotGuildsNotReady, groprometheus.AuthResultBotNotReady},
 		{"no guild header", echo.NewHTTPError(http.StatusBadRequest, "X-Guild-ID header is required."), groprometheus.AuthResultGuildMissing},
 		{"discord session invalid", echo.NewHTTPError(http.StatusUnauthorized, "Discord session expired"), groprometheus.AuthResultDiscordSessionInvalid},
 		{"discord rate limited", echo.NewHTTPError(http.StatusTooManyRequests, "Discord rate limit exceeded"), groprometheus.AuthResultDiscordRateLimited},
@@ -244,7 +302,7 @@ func TestIntentTokenWithoutOAuthSetup(t *testing.T) {
 func TestInvalidIntentTokensAreRateLimited(t *testing.T) {
 	repo := newFakeIntentTokenRepo()
 	e := echo.New()
-	h := AuthMiddleware(nil, repo, zap.NewNop(), "test", nil)(func(c echo.Context) error {
+	h := AuthMiddleware(nil, repo, zap.NewNop(), "test")(func(c echo.Context) error {
 		return c.NoContent(http.StatusOK)
 	})
 	const requests = 40

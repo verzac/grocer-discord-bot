@@ -8,13 +8,17 @@ A Discord bot that maintains grocery lists per-guild, using Go, discordgo, GORM,
 - Use `.github/PULL_REQUEST_TEMPLATE.md` for the PR body. GitHub does not apply it to PRs created through the API, so read the file and fill in every section following its comments.
 - If the why of the change is missing or unclear, ask the human before opening the PR. Do not infer it from the diff.
 
+## Code style
+
+- Avoid generics in utilities that interact with discordgo, such as event handler wrappers. discordgo matches handlers by their exact function type and only logs an error when none matches, so write the concrete event types out, even if that repeats a few lines.
+
 ## Cursor Cloud specific instructions
 
 ### Go bot (main service)
 
 - **Run**: `go run main.go` or `make air` (hot-reload via `air -c .air.toml`; requires `air` on PATH — add `$(go env GOPATH)/bin` to PATH).
 - **Build**: `go build -o tmp/main main.go` (CGO required for SQLite — gcc must be installed).
-- **Lint/vet**: `go vet ./...`
+- **Lint/vet**: `go vet ./...` and `golangci-lint run` (v2; CI runs it on PRs)
 - **Tests**: Only E2E tests exist (`make e2e`); they require two Discord bot tokens and a real Discord server. There are no unit tests.
 - The bot **panics on startup** if `GROCER_BOT_TOKEN` is not set. A valid Discord bot token is required for the bot to stay running.
 - SQLite DB is embedded — no external database process needed. Migrations run automatically from `db/changelog/` on startup.

@@ -1,7 +1,6 @@
 package routeguilds
 
 import (
-	"github.com/bwmarrin/discordgo"
 	"github.com/labstack/echo/v4"
 	"github.com/verzac/grocer-discord-bot/dto"
 	apimw "github.com/verzac/grocer-discord-bot/handlers/api/middleware"
@@ -9,7 +8,7 @@ import (
 )
 
 // Register mounts GET /guilds (Bearer JWT; no X-Guild-ID). Requires oauthsession.Init before startup.
-func Register(e *echo.Echo, discordSess *discordgo.Session) {
+func Register(e *echo.Echo) {
 	e.GET("/guilds", func(c echo.Context) error {
 		authContext := c.(*apimw.AuthContext)
 		userID := authContext.UserID
@@ -22,19 +21,13 @@ func Register(e *echo.Echo, discordSess *discordgo.Session) {
 			return err
 		}
 
-		if discordSess == nil {
-			return echo.NewHTTPError(500, "Cannot resolve bot guilds.")
-		}
-		botGuildIDs := make(map[string]struct{}, len(discordSess.State.Guilds))
-		for _, g := range discordSess.State.Guilds {
-			if g != nil {
-				botGuildIDs[g.ID] = struct{}{}
-			}
-		}
-
 		out := dto.UserGuildsResponse{Guilds: make([]dto.UserGuild, 0, len(userGuilds))}
 		for _, ug := range userGuilds {
-			if _, ok := botGuildIDs[ug.ID]; ok {
+			botInGuild, err := guilds.Service.IsBotInGuild(ug.ID)
+			if err != nil {
+				return err
+			}
+			if botInGuild {
 				out.Guilds = append(out.Guilds, ug)
 			}
 		}

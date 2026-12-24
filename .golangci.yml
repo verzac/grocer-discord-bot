@@ -1,0 +1,12 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - forbidigo
+  settings:
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^discordgo\.State\.Guilds?$
+          msg: discordgo's state is disabled (StateEnabled = false in main.go), so it has no servers. Use guilds.Service.
