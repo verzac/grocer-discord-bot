@@ -190,7 +190,7 @@ func Register(
 		return c.NoContent(204)
 	})
 
-	// Mints the intent token of the caller's session (replacing that session's existing one). Auth is a Bearer JWT; see decision-docs/002-intent-tokens.md.
+	// Mints the intent token of the caller's session (replacing that session's existing one). Auth is a Bearer JWT; see decision-docs/002-intent-tokens.md and 003-concurrent-sessions.md.
 	e.POST("/auth/intent-token", func(c echo.Context) error {
 		ctx := c.Request().Context()
 		authContext := c.(*apimw.AuthContext)
