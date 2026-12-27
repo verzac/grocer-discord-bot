@@ -18,7 +18,7 @@ func Register(e *echo.Echo, logger *zap.Logger) {
 		if forParam != "" {
 			discordUserID = forParam
 		}
-		tokenStr, err := auth.DefaultJWTIssuer.Issue(ctx, discordUserID)
+		tokenStr, err := auth.DefaultJWTIssuer.Issue(ctx, discordUserID, 0)
 		if err != nil {
 			return echo.NewHTTPError(500, err.Error())
 		}

@@ -16,12 +16,33 @@ func TestUserAccessJWT_roundTrip(t *testing.T) {
 	require.NoError(t, err)
 	ctx := context.Background()
 
-	token, err := issuer.Issue(ctx, "183947835467759617")
+	token, err := issuer.Issue(ctx, "183947835467759617", 42)
 	require.NoError(t, err)
 
 	got, err := issuer.Verify(ctx, token)
 	require.NoError(t, err)
 	require.Equal(t, "183947835467759617", got.DiscordUserID)
+	require.Equal(t, uint(42), got.SessionID)
+}
+
+func TestUserAccessJWT_noSessionID_omitsSidClaim(t *testing.T) {
+	secret := []byte("unit-test-signing-key-32bytes!!")
+	issuer, err := NewJWTIssuer(secret)
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	token, err := issuer.Issue(ctx, "sub123", 0)
+	require.NoError(t, err)
+
+	var raw jwt.MapClaims
+	_, _, err = jwt.NewParser().ParseUnverified(token, &raw)
+	require.NoError(t, err)
+	_, hasSid := raw["sid"]
+	require.False(t, hasSid)
+
+	got, err := issuer.Verify(ctx, token)
+	require.NoError(t, err)
+	require.Equal(t, uint(0), got.SessionID)
 }
 
 func TestUserAccessJWT_wrongSecret_returns403Mapped(t *testing.T) {
@@ -33,7 +54,7 @@ func TestUserAccessJWT_wrongSecret_returns403Mapped(t *testing.T) {
 	require.NoError(t, err)
 	ctx := context.Background()
 
-	token, err := issuerA.Issue(ctx, "sub123")
+	token, err := issuerA.Issue(ctx, "sub123", 0)
 	require.NoError(t, err)
 
 	_, err = issuerB.Verify(ctx, token)

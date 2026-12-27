@@ -15,6 +15,8 @@ const DefaultAccessTokenTTL = 15 * time.Minute
 
 type UserInfoJWT struct {
 	DiscordUserID string
+	// SessionID is the user_sessions row the token was issued for; 0 when the token has no sid claim.
+	SessionID uint
 }
 
 type JWTIssuer struct {
@@ -54,9 +56,11 @@ func InitDefaultJWTIssuer(logger *zap.Logger) {
 
 type UserJWTClaims struct {
 	jwt.RegisteredClaims
+	SessionID uint `json:"sid,omitempty"`
 }
 
-func (u *JWTIssuer) Issue(ctx context.Context, discordUserID string) (string, error) {
+// Issue signs an access token for discordUserID. sessionID 0 omits the sid claim (demo and test tokens).
+func (u *JWTIssuer) Issue(ctx context.Context, discordUserID string, sessionID uint) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -70,6 +74,7 @@ func (u *JWTIssuer) Issue(ctx context.Context, discordUserID string) (string, er
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(u.ttl)),
 		},
+		SessionID: sessionID,
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	return token.SignedString(u.secret)
@@ -93,7 +98,7 @@ func (u *JWTIssuer) Verify(ctx context.Context, tokenString string) (*UserInfoJW
 	if claims.Subject == "" {
 		return nil, errors.New("token is missing required subject claim")
 	}
-	return &UserInfoJWT{DiscordUserID: claims.Subject}, nil
+	return &UserInfoJWT{DiscordUserID: claims.Subject, SessionID: claims.SessionID}, nil
 }
 
 func VerifyErrorHTTPStatus(err error) int {

@@ -61,7 +61,7 @@ func (s *DemoService) Login(ctx context.Context, password string) (*LoginResult,
 	if auth.DefaultJWTIssuer == nil {
 		return nil, ErrInternal
 	}
-	accessJWT, err := auth.DefaultJWTIssuer.Issue(ctx, s.demoUserID)
+	accessJWT, err := auth.DefaultJWTIssuer.Issue(ctx, s.demoUserID, 0)
 	if err != nil {
 		s.logger.Error("issue access jwt", zap.Error(err))
 		return nil, ErrInternal

@@ -42,6 +42,14 @@ func (f *fakeIntentTokenRepo) DeleteByDiscordUserID(ctx context.Context, discord
 	return errors.New("not implemented")
 }
 
+func (f *fakeIntentTokenRepo) DeleteBySessionID(ctx context.Context, sessionID uint, discordUserID string) error {
+	return errors.New("not implemented")
+}
+
+func (f *fakeIntentTokenRepo) DeleteExpiredByDiscordUserID(ctx context.Context, discordUserID string, now time.Time) error {
+	return errors.New("not implemented")
+}
+
 const (
 	validIntentToken   = "gbi_valid"
 	expiredIntentToken = "gbi_expired"
@@ -178,7 +186,7 @@ func (f *fakeGuildsService) GetUserGuilds(ctx context.Context, userID string) ([
 }
 
 func TestBearerGuildCheckBotMembership(t *testing.T) {
-	jwtToken, err := auth.DefaultJWTIssuer.Issue(context.Background(), "user-1")
+	jwtToken, err := auth.DefaultJWTIssuer.Issue(context.Background(), "user-1", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,5 +365,29 @@ func TestIntentTokensDisabled(t *testing.T) {
 	status, _ = runAuth(t, repo, http.MethodGet, "/grocery-lists", "Bearer "+validIntentToken)
 	if status != http.StatusForbidden {
 		t.Fatalf("disallowed routes should still return 403, got %d", status)
+	}
+}
+
+func TestBearerSessionIDFromSidClaim(t *testing.T) {
+	for _, sid := range []uint{0, 7} {
+		token, err := auth.DefaultJWTIssuer.Issue(context.Background(), "user-1", sid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := echo.New()
+		req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		c := e.NewContext(req, httptest.NewRecorder())
+		var got *AuthContext
+		h := AuthMiddleware(nil, newFakeIntentTokenRepo(), zap.NewNop(), "test")(func(c echo.Context) error {
+			got = c.(*AuthContext)
+			return nil
+		})
+		if err := h(c); err != nil {
+			t.Fatalf("sid %d: %v", sid, err)
+		}
+		if got == nil || got.UserID != "user-1" || got.SessionID != sid {
+			t.Fatalf("sid %d: unexpected auth context %+v", sid, got)
+		}
 	}
 }
