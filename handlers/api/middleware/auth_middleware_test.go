@@ -369,14 +369,25 @@ func TestIntentTokensDisabled(t *testing.T) {
 }
 
 func TestBearerSessionIDFromSidClaim(t *testing.T) {
-	for _, sid := range []uint{0, 7} {
+	svc := &fakeGuildsService{}
+	svc.ApplyReady(&discordgo.Ready{Guilds: []*discordgo.Guild{{ID: "1", Unavailable: true}}})
+	guilds.Service = svc
+	t.Cleanup(func() { guilds.Service = nil })
+
+	// /auth/logout skips the guild check; POST /groceries runs it. Both build the AuthContext separately.
+	for _, tc := range []struct {
+		path string
+		sid  uint
+	}{{"/auth/logout", 0}, {"/auth/logout", 7}, {"/groceries", 0}, {"/groceries", 7}} {
+		sid := tc.sid
 		token, err := auth.DefaultJWTIssuer.Issue(context.Background(), "user-1", sid)
 		if err != nil {
 			t.Fatal(err)
 		}
 		e := echo.New()
-		req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+		req := httptest.NewRequest(http.MethodPost, tc.path, nil)
 		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set(HeaderXGuildID, "1")
 		c := e.NewContext(req, httptest.NewRecorder())
 		var got *AuthContext
 		h := AuthMiddleware(nil, newFakeIntentTokenRepo(), zap.NewNop(), "test")(func(c echo.Context) error {
@@ -384,10 +395,10 @@ func TestBearerSessionIDFromSidClaim(t *testing.T) {
 			return nil
 		})
 		if err := h(c); err != nil {
-			t.Fatalf("sid %d: %v", sid, err)
+			t.Fatalf("%s sid %d: %v", tc.path, sid, err)
 		}
 		if got == nil || got.UserID != "user-1" || got.SessionID != sid {
-			t.Fatalf("sid %d: unexpected auth context %+v", sid, got)
+			t.Fatalf("%s sid %d: unexpected auth context %+v", tc.path, sid, got)
 		}
 	}
 }

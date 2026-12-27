@@ -50,8 +50,18 @@ func TestUserSessionRepository(t *testing.T) {
 	}
 
 	// Each update writes only its own columns.
-	if err := r.UpdateRefreshToken(ctx, a.ID, "a2", now.Add(2*time.Hour)); err != nil {
-		t.Fatal(err)
+	if updated, err := r.UpdateRefreshToken(ctx, a.ID, "a2", now.Add(2*time.Hour)); err != nil || !updated {
+		t.Fatalf("UpdateRefreshToken: updated=%v err=%v", updated, err)
+	}
+	afterRefresh, err := r.FindByID(ctx, a.ID, "u1")
+	if err != nil || afterRefresh == nil {
+		t.Fatalf("session a not found: %v", err)
+	}
+	if afterRefresh.EncryptedDiscordAccessToken != "access-a" || afterRefresh.EncryptedDiscordRefreshToken != "refresh-a" || !afterRefresh.DiscordTokenExpiry.Equal(now.Add(time.Hour)) {
+		t.Fatalf("UpdateRefreshToken must not change the Discord token columns: %+v", afterRefresh)
+	}
+	if updated, err := r.UpdateRefreshToken(ctx, 9999, "x", now); err != nil || updated {
+		t.Fatalf("UpdateRefreshToken on a missing session should report false: updated=%v err=%v", updated, err)
 	}
 	if err := r.UpdateDiscordTokens(ctx, a.ID, "access-a2", "refresh-a2", now.Add(3*time.Hour)); err != nil {
 		t.Fatal(err)

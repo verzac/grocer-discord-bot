@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/labstack/echo/v4"
 	"github.com/verzac/grocer-discord-bot/auth"
 	"github.com/verzac/grocer-discord-bot/models"
 	"github.com/verzac/grocer-discord-bot/repositories"
@@ -137,5 +138,18 @@ func TestDiscordUserHTTPClientNoSessions(t *testing.T) {
 	_, err := svc.DiscordUserHTTPClient(context.Background(), "u1")
 	if !errors.Is(err, ErrSessionNotFound) {
 		t.Fatalf("expected ErrSessionNotFound, got %v", err)
+	}
+}
+
+func TestDiscordUserHTTPClientDecryptErrorDoesNotFallBack(t *testing.T) {
+	svc, repo, calls := newTestService(t, map[string]int{"refresh-1": http.StatusOK})
+	repo.sessions[0].EncryptedDiscordAccessToken = "not-valid-ciphertext"
+	_, err := svc.DiscordUserHTTPClient(context.Background(), "u1")
+	var httpErr *echo.HTTPError
+	if !errors.As(err, &httpErr) || httpErr.Code != http.StatusInternalServerError {
+		t.Fatalf("expected a 500, got %v", err)
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("a decrypt error must not try older sessions; got %v", *calls)
 	}
 }

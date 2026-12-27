@@ -21,7 +21,8 @@ type UserSessionRepository interface {
 	// ListByDiscordUserID returns the user's sessions, newest first.
 	ListByDiscordUserID(ctx context.Context, discordUserID string) ([]models.UserSession, error)
 	// UpdateRefreshToken writes only the refresh token columns, so it cannot undo a concurrent Discord token rotation.
-	UpdateRefreshToken(ctx context.Context, id uint, hash string, expiry time.Time) error
+	// It reports false when the session no longer exists.
+	UpdateRefreshToken(ctx context.Context, id uint, hash string, expiry time.Time) (bool, error)
 	// UpdateDiscordTokens writes only the Discord token columns, so it cannot undo a concurrent refresh token rotation.
 	UpdateDiscordTokens(ctx context.Context, id uint, encAccess, encRefresh string, expiry time.Time) error
 	DeleteByID(ctx context.Context, id uint, discordUserID string) error
@@ -82,11 +83,12 @@ func (r *UserSessionRepositoryImpl) ListByDiscordUserID(ctx context.Context, dis
 	return sessions, nil
 }
 
-func (r *UserSessionRepositoryImpl) UpdateRefreshToken(ctx context.Context, id uint, hash string, expiry time.Time) error {
-	return r.DB.WithContext(ctx).Model(&models.UserSession{ID: id}).Updates(map[string]any{
+func (r *UserSessionRepositoryImpl) UpdateRefreshToken(ctx context.Context, id uint, hash string, expiry time.Time) (bool, error) {
+	res := r.DB.WithContext(ctx).Model(&models.UserSession{ID: id}).Updates(map[string]any{
 		"refresh_token_hash":   hash,
 		"refresh_token_expiry": expiry,
-	}).Error
+	})
+	return res.RowsAffected > 0, res.Error
 }
 
 func (r *UserSessionRepositoryImpl) UpdateDiscordTokens(ctx context.Context, id uint, encAccess, encRefresh string, expiry time.Time) error {

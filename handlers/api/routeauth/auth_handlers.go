@@ -234,6 +234,20 @@ func Register(
 			logger.Error("save intent token", zap.Error(err))
 			return echo.NewHTTPError(500, "Cannot issue intent token.")
 		}
+		// A logout of this session between the lookup above and the upsert would leave a token that nothing can
+		// revoke. Logout deletes the session before its token, so if the session is still here, any later logout
+		// also deletes this token; if it is gone, delete the token here.
+		stillThere, err := userSessionRepo.WithContext(ctx).FindByID(ctx, sess.ID, authContext.UserID)
+		if err != nil || stillThere == nil {
+			if delErr := intentTokenRepo.DeleteBySessionID(ctx, sess.ID, authContext.UserID); delErr != nil {
+				logger.Error("delete intent token of a logged-out session", zap.Error(delErr))
+			}
+			if err != nil {
+				logger.Error("recheck user session for intent token", zap.Error(err))
+				return echo.NewHTTPError(500, "Cannot issue intent token.")
+			}
+			return echo.NewHTTPError(401, "Session not found.")
+		}
 		return c.JSON(201, intentTokenResponse{
 			IntentToken: plaintext,
 			ExpiresIn:   int64(auth.DefaultIntentTokenTTL.Seconds()),
@@ -272,9 +286,14 @@ func Register(
 			return echo.NewHTTPError(500, "Cannot refresh session.")
 		}
 		newExpiry := time.Now().UTC().Add(auth.DefaultRefreshTokenTTL)
-		if err := userSessionRepo.WithContext(ctx).UpdateRefreshToken(ctx, sess.ID, newHash, newExpiry); err != nil {
+		updated, err := userSessionRepo.WithContext(ctx).UpdateRefreshToken(ctx, sess.ID, newHash, newExpiry)
+		if err != nil {
 			logger.Error("save rotated refresh token", zap.Error(err))
 			return echo.NewHTTPError(500, "Cannot refresh session.")
+		}
+		if !updated {
+			// The session was logged out while this refresh ran.
+			return echo.NewHTTPError(401, "Refresh token is invalid or expired.")
 		}
 		return c.JSON(200, refreshTokenResponse{
 			AccessToken:  accessJWT,
