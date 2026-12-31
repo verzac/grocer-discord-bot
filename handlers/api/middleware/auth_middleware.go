@@ -172,7 +172,8 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 				return errInvalidToken
 			}
 			discordUserID := it.DiscordUserID
-			// Intent tokens minted before sessions were tracked have no session; their guild check fails on a cache miss.
+			// session_id is nil only for a pre-migration token whose user had no session (see migration 000015). It then
+			// gets 0 and fails the guild check on a cache miss, as it already did without a session.
 			var sessionID uint
 			if it.SessionID != nil {
 				sessionID = *it.SessionID

@@ -59,7 +59,7 @@ type UserJWTClaims struct {
 	SessionID uint `json:"sid,omitempty"`
 }
 
-// Issue signs an access token for discordUserID. sessionID 0 omits the sid claim (demo and test tokens).
+// Issue signs an access token for discordUserID. sessionID 0 omits the sid claim.
 func (u *JWTIssuer) Issue(ctx context.Context, discordUserID string, sessionID uint) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
