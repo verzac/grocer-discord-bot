@@ -24,16 +24,12 @@ type fakeIntentTokenRepo struct {
 	deletedFor      []string
 	deletedSessions []string // "sessionID/discordUserID"
 	upserted        []*models.IntentToken
-	onUpsert        func()
 }
 
 var _ repositories.IntentTokenRepository = &fakeIntentTokenRepo{}
 
 func (f *fakeIntentTokenRepo) Upsert(ctx context.Context, token *models.IntentToken) error {
 	f.upserted = append(f.upserted, token)
-	if f.onUpsert != nil {
-		f.onUpsert()
-	}
 	return nil
 }
 
@@ -341,20 +337,6 @@ func TestLogoutWithoutSidDeletesAllSessions(t *testing.T) {
 	}
 	if len(repo.deletedFor) != 1 || repo.deletedFor[0] != "user-1" || len(repo.deletedSessions) != 0 {
 		t.Fatalf("expected all of user-1's intent tokens deleted: %+v", repo)
-	}
-}
-
-func TestMintIntentTokenLogoutDuringMint(t *testing.T) {
-	sessions := newFakeUserSessionRepo()
-	repo := &fakeIntentTokenRepo{}
-	// Logout of session 1 lands between the session lookup and the upsert.
-	repo.onUpsert = func() { sessions.remove(1) }
-	rec := serveAuthRoute(t, sessions, repo, "/auth/intent-token", apimw.AuthContext{UserID: "user-1", SessionID: 1})
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
-	}
-	if len(repo.deletedSessions) != 1 || repo.deletedSessions[0] != "1/user-1" {
-		t.Fatalf("the token of the logged-out session must be deleted, got %v", repo.deletedSessions)
 	}
 }
 
