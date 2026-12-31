@@ -15,10 +15,15 @@ import (
 )
 
 type mockOAuthService struct {
-	client *http.Client
+	client     *http.Client
+	mu         sync.Mutex
+	sessionIDs []uint
 }
 
-func (m *mockOAuthService) DiscordUserHTTPClient(_ context.Context, _ string) (*http.Client, error) {
+func (m *mockOAuthService) DiscordUserHTTPClient(_ context.Context, _ string, sessionID uint) (*http.Client, error) {
+	m.mu.Lock()
+	m.sessionIDs = append(m.sessionIDs, sessionID)
+	m.mu.Unlock()
 	return m.client, nil
 }
 
@@ -51,9 +56,12 @@ func TestGetUserGuilds_Success(t *testing.T) {
 		})
 	})
 
-	guilds, err := svc.GetUserGuilds(context.Background(), "user-1")
+	guilds, err := svc.GetUserGuilds(context.Background(), "user-1", 7)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := oauthsession.Service.(*mockOAuthService).sessionIDs; len(got) != 1 || got[0] != 7 {
+		t.Fatalf("expected the Discord client for session 7, got %v", got)
 	}
 	if len(guilds) != 2 {
 		t.Fatalf("expected 2 guilds, got %d", len(guilds))
@@ -77,13 +85,13 @@ func TestGetUserGuilds_CacheHit(t *testing.T) {
 	})
 
 	// First call populates cache.
-	_, err := svc.GetUserGuilds(context.Background(), "user-1")
+	_, err := svc.GetUserGuilds(context.Background(), "user-1", 1)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
 	// Second call should hit cache.
-	guilds, err := svc.GetUserGuilds(context.Background(), "user-1")
+	guilds, err := svc.GetUserGuilds(context.Background(), "user-1", 1)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -105,8 +113,8 @@ func TestGetUserGuilds_DifferentUsersSeparateCaches(t *testing.T) {
 		})
 	})
 
-	_, _ = svc.GetUserGuilds(context.Background(), "user-1")
-	_, _ = svc.GetUserGuilds(context.Background(), "user-2")
+	_, _ = svc.GetUserGuilds(context.Background(), "user-1", 1)
+	_, _ = svc.GetUserGuilds(context.Background(), "user-2", 2)
 
 	if callCount.Load() != 2 {
 		t.Fatalf("expected 2 Discord calls (different users), got %d", callCount.Load())
@@ -136,7 +144,7 @@ func TestGetUserGuilds_Singleflight(t *testing.T) {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			results[idx], errs[idx] = svc.GetUserGuilds(context.Background(), "user-1")
+			results[idx], errs[idx] = svc.GetUserGuilds(context.Background(), "user-1", 1)
 		}(i)
 	}
 
@@ -175,13 +183,13 @@ func TestGetUserGuilds_429NotCached(t *testing.T) {
 		})
 	})
 
-	_, err := svc.GetUserGuilds(context.Background(), "user-1")
+	_, err := svc.GetUserGuilds(context.Background(), "user-1", 1)
 	if err == nil {
 		t.Fatal("expected error on 429")
 	}
 
 	// Second call should retry (not return cached error).
-	guilds, err := svc.GetUserGuilds(context.Background(), "user-1")
+	guilds, err := svc.GetUserGuilds(context.Background(), "user-1", 1)
 	if err != nil {
 		t.Fatalf("expected success on retry, got: %v", err)
 	}
@@ -207,12 +215,12 @@ func TestGetUserGuilds_401NotCached(t *testing.T) {
 		})
 	})
 
-	_, err := svc.GetUserGuilds(context.Background(), "user-1")
+	_, err := svc.GetUserGuilds(context.Background(), "user-1", 1)
 	if err == nil {
 		t.Fatal("expected error on 401")
 	}
 
-	guilds, err := svc.GetUserGuilds(context.Background(), "user-1")
+	guilds, err := svc.GetUserGuilds(context.Background(), "user-1", 1)
 	if err != nil {
 		t.Fatalf("expected success on retry, got: %v", err)
 	}

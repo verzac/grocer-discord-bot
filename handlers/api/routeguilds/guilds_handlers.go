@@ -16,7 +16,7 @@ func Register(e *echo.Echo) {
 			return echo.NewHTTPError(401, "Session not found; please re-authenticate.")
 		}
 
-		userGuilds, err := guilds.Service.GetUserGuilds(c.Request().Context(), userID)
+		userGuilds, err := guilds.Service.GetUserGuilds(c.Request().Context(), userID, authContext.SessionID)
 		if err != nil {
 			return err
 		}

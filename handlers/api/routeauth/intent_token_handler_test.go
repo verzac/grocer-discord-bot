@@ -119,10 +119,6 @@ func (f *fakeUserSessionRepo) FindByID(ctx context.Context, id uint, discordUser
 	return nil, nil
 }
 
-func (f *fakeUserSessionRepo) ListByDiscordUserID(ctx context.Context, discordUserID string) ([]models.UserSession, error) {
-	return nil, errors.New("not implemented")
-}
-
 func (f *fakeUserSessionRepo) UpdateSession(ctx context.Context, session *models.UserSession) error {
 	f.refreshUpdates = append(f.refreshUpdates, session.ID)
 	for i := range f.sessions {

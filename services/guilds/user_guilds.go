@@ -21,13 +21,15 @@ var (
 	userGuildsSF    singleflight.Group
 )
 
-func (s *GuildsServiceImpl) GetUserGuilds(ctx context.Context, userID string) ([]dto.UserGuild, error) {
+// GetUserGuilds returns the user's Discord servers. On a cache miss it fetches them with the Discord token of
+// sessionID (the caller's own session). The cache is keyed by user, since the list is the same for every session.
+func (s *GuildsServiceImpl) GetUserGuilds(ctx context.Context, userID string, sessionID uint) ([]dto.UserGuild, error) {
 	if cached, ok := userGuildsCache.Get(userID); ok {
 		return cached.([]dto.UserGuild), nil
 	}
 
 	v, err, _ := userGuildsSF.Do(userID, func() (any, error) {
-		guilds, err := s.fetchUserGuilds(ctx, userID)
+		guilds, err := s.fetchUserGuilds(ctx, userID, sessionID)
 		if err != nil {
 			return nil, err
 		}
@@ -40,8 +42,8 @@ func (s *GuildsServiceImpl) GetUserGuilds(ctx context.Context, userID string) ([
 	return v.([]dto.UserGuild), nil
 }
 
-func (s *GuildsServiceImpl) fetchUserGuilds(ctx context.Context, userID string) ([]dto.UserGuild, error) {
-	client, err := oauthsession.Service.DiscordUserHTTPClient(ctx, userID)
+func (s *GuildsServiceImpl) fetchUserGuilds(ctx context.Context, userID string, sessionID uint) ([]dto.UserGuild, error) {
+	client, err := oauthsession.Service.DiscordUserHTTPClient(ctx, userID, sessionID)
 	if err != nil {
 		return nil, err
 	}

@@ -37,10 +37,6 @@ func TestUserSessionRepository(t *testing.T) {
 	if err != nil || newest == nil || newest.ID != b.ID {
 		t.Fatalf("FindByDiscordUserID should return the newest session %d, got %+v %v", b.ID, newest, err)
 	}
-	list, err := r.ListByDiscordUserID(ctx, "u1")
-	if err != nil || len(list) != 2 || list[0].ID != b.ID || list[1].ID != a.ID {
-		t.Fatalf("ListByDiscordUserID should return newest first, got %+v %v", list, err)
-	}
 
 	if s, err := r.FindByID(ctx, a.ID, "u2"); err != nil || s != nil {
 		t.Fatalf("FindByID must be scoped to the user: %+v %v", s, err)

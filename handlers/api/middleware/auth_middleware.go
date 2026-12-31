@@ -102,14 +102,14 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 
 	// verifyBearerGuild resolves X-Guild-ID and checks that both the user and the bot are in that guild.
 	// logPrefix identifies the credential type in debug logs.
-	verifyBearerGuild := func(c echo.Context, discordUserID string, logPrefix string) (string, error) {
+	verifyBearerGuild := func(c echo.Context, discordUserID string, sessionID uint, logPrefix string) (string, error) {
 		guildID := strings.TrimSpace(c.Request().Header.Get(HeaderXGuildID))
 		if guildID == "" {
 			return "", echo.NewHTTPError(400, "X-Guild-ID header is required.")
 		}
 
 		// is the user in the guild?
-		userGuilds, err := guilds.Service.GetUserGuilds(c.Request().Context(), discordUserID)
+		userGuilds, err := guilds.Service.GetUserGuilds(c.Request().Context(), discordUserID, sessionID)
 		if err != nil {
 			return "", err
 		}
@@ -172,10 +172,15 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 				return errInvalidToken
 			}
 			discordUserID := it.DiscordUserID
+			// Intent tokens minted before sessions were tracked have no session; their guild check fails on a cache miss.
+			var sessionID uint
+			if it.SessionID != nil {
+				sessionID = *it.SessionID
+			}
 			c.Set(CtxKeyIdentifier, discordUserID)
 
 			return rateLimitMiddlewareWithMetrics(method)(func(c echo.Context) error {
-				guildID, err := verifyBearerGuild(c, discordUserID, "intent token auth")
+				guildID, err := verifyBearerGuild(c, discordUserID, sessionID, "intent token auth")
 				if err != nil {
 					groprometheus.IncrementAPIAuth(method, guildCheckResult(err))
 					return err
@@ -296,7 +301,7 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 							SessionID: sessionID,
 						})
 					}
-					guildID, err := verifyBearerGuild(c, discordUserID, "bearer auth")
+					guildID, err := verifyBearerGuild(c, discordUserID, sessionID, "bearer auth")
 					if err != nil {
 						groprometheus.IncrementAPIAuth(method, guildCheckResult(err))
 						return err

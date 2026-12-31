@@ -1,6 +1,8 @@
 package routetest
 
 import (
+	"strconv"
+
 	"github.com/labstack/echo/v4"
 	"github.com/verzac/grocer-discord-bot/auth"
 	"go.uber.org/zap"
@@ -18,7 +20,15 @@ func Register(e *echo.Echo, logger *zap.Logger) {
 		if forParam != "" {
 			discordUserID = forParam
 		}
-		tokenStr, err := auth.DefaultJWTIssuer.Issue(ctx, discordUserID, 0)
+		var sessionID uint
+		if sidParam := c.QueryParam("sid"); sidParam != "" {
+			v, err := strconv.ParseUint(sidParam, 10, 32)
+			if err != nil {
+				return echo.NewHTTPError(400, "sid must be a non-negative integer.")
+			}
+			sessionID = uint(v)
+		}
+		tokenStr, err := auth.DefaultJWTIssuer.Issue(ctx, discordUserID, sessionID)
 		if err != nil {
 			return echo.NewHTTPError(500, err.Error())
 		}

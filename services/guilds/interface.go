@@ -16,7 +16,7 @@ var (
 
 type GuildsService interface {
 	ResetGuild(ctx context.Context, guildID string) error
-	GetUserGuilds(ctx context.Context, userID string) ([]dto.UserGuild, error)
+	GetUserGuilds(ctx context.Context, userID string, sessionID uint) ([]dto.UserGuild, error)
 	ApplyReady(r *discordgo.Ready)
 	ApplyGuildCreate(g *discordgo.GuildCreate) (joined bool)
 	ApplyGuildDelete(g *discordgo.GuildDelete) (left bool)

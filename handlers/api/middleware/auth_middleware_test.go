@@ -51,20 +51,26 @@ func (f *fakeIntentTokenRepo) DeleteExpiredByDiscordUserID(ctx context.Context, 
 }
 
 const (
-	validIntentToken   = "gbi_valid"
-	expiredIntentToken = "gbi_expired"
+	validIntentToken     = "gbi_valid"
+	expiredIntentToken   = "gbi_expired"
+	sessionlessIntentTok = "gbi_sessionless"
 )
 
 func newFakeIntentTokenRepo() *fakeIntentTokenRepo {
 	return &fakeIntentTokenRepo{byHash: map[string]*models.IntentToken{
 		auth.HashIntentToken(validIntentToken): {
-			ID: 1, DiscordUserID: "user-1", ExpiresAt: time.Now().UTC().Add(time.Hour),
+			ID: 1, DiscordUserID: "user-1", SessionID: uintPtr(5), ExpiresAt: time.Now().UTC().Add(time.Hour),
+		},
+		auth.HashIntentToken(sessionlessIntentTok): {
+			ID: 3, DiscordUserID: "user-1", ExpiresAt: time.Now().UTC().Add(time.Hour),
 		},
 		auth.HashIntentToken(expiredIntentToken): {
 			ID: 2, DiscordUserID: "user-2", ExpiresAt: time.Now().UTC().Add(-time.Second),
 		},
 	}}
 }
+
+func uintPtr(v uint) *uint { return &v }
 
 func TestMain(m *testing.M) {
 	issuer, err := auth.NewJWTIssuer([]byte("test-signing-key"))
@@ -176,12 +182,14 @@ func TestIntentTokenValidRunsGuildCheck(t *testing.T) {
 	assertAuthCountDelta(t, groprometheus.AuthMethodIntentToken, groprometheus.AuthResultGuildMissing, before, 1)
 }
 
-// fakeGuildsService tracks bot servers for real and stubs the user's servers.
+// fakeGuildsService tracks bot servers for real, stubs the user's servers, and records the session IDs it gets.
 type fakeGuildsService struct {
 	guilds.GuildsServiceImpl
+	sessionIDs []uint
 }
 
-func (f *fakeGuildsService) GetUserGuilds(ctx context.Context, userID string) ([]dto.UserGuild, error) {
+func (f *fakeGuildsService) GetUserGuilds(ctx context.Context, userID string, sessionID uint) ([]dto.UserGuild, error) {
+	f.sessionIDs = append(f.sessionIDs, sessionID)
 	return []dto.UserGuild{{ID: "1"}, {ID: "2"}}, nil
 }
 
@@ -400,5 +408,36 @@ func TestBearerSessionIDFromSidClaim(t *testing.T) {
 		if got == nil || got.UserID != "user-1" || got.SessionID != sid {
 			t.Fatalf("%s sid %d: unexpected auth context %+v", tc.path, sid, got)
 		}
+	}
+}
+
+func TestGuildCheckUsesCallersSession(t *testing.T) {
+	jwtWithSid, err := auth.DefaultJWTIssuer.Issue(context.Background(), "user-1", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		token string
+		want  uint
+	}{
+		{"jwt sid", jwtWithSid, 7},
+		{"intent token session", validIntentToken, 5},
+		{"intent token without session", sessionlessIntentTok, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &fakeGuildsService{}
+			svc.ApplyReady(&discordgo.Ready{Guilds: []*discordgo.Guild{{ID: "1", Unavailable: true}}})
+			guilds.Service = svc
+			t.Cleanup(func() { guilds.Service = nil })
+
+			status, _ := runAuth(t, newFakeIntentTokenRepo(), http.MethodPost, "/groceries", "Bearer "+tc.token, "1")
+			if status != http.StatusOK {
+				t.Fatalf("got status %d", status)
+			}
+			if len(svc.sessionIDs) != 1 || svc.sessionIDs[0] != tc.want {
+				t.Fatalf("GetUserGuilds should get session %d, got %v", tc.want, svc.sessionIDs)
+			}
+		})
 	}
 }

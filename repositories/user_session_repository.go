@@ -18,8 +18,6 @@ type UserSessionRepository interface {
 	FindByDiscordUserID(ctx context.Context, discordUserID string) (*models.UserSession, error)
 	// FindByID returns the session only if it belongs to discordUserID.
 	FindByID(ctx context.Context, id uint, discordUserID string) (*models.UserSession, error)
-	// ListByDiscordUserID returns the user's sessions, newest first.
-	ListByDiscordUserID(ctx context.Context, discordUserID string) ([]models.UserSession, error)
 	UpdateSession(ctx context.Context, session *models.UserSession) error
 	DeleteByID(ctx context.Context, id uint, discordUserID string) error
 	DeleteByDiscordUserID(ctx context.Context, discordUserID string) error
@@ -69,14 +67,6 @@ func (r *UserSessionRepositoryImpl) FindByID(ctx context.Context, id uint, disco
 		return nil, err
 	}
 	return &s, nil
-}
-
-func (r *UserSessionRepositoryImpl) ListByDiscordUserID(ctx context.Context, discordUserID string) ([]models.UserSession, error) {
-	var sessions []models.UserSession
-	if err := r.DB.WithContext(ctx).Where("discord_user_id = ?", discordUserID).Order("id DESC").Find(&sessions).Error; err != nil {
-		return nil, err
-	}
-	return sessions, nil
 }
 
 func (r *UserSessionRepositoryImpl) UpdateSession(ctx context.Context, session *models.UserSession) error {

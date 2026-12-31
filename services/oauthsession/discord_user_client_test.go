@@ -18,10 +18,11 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// fakeSessionRepo serves ListByDiscordUserID and records UpdateSession; other methods are unused here.
+// fakeSessionRepo serves FindByID (scoped to the user) and records UpdateSession; other methods are unused here.
 type fakeSessionRepo struct {
 	repositories.UserSessionRepository
 	sessions       []models.UserSession
+	lookups        int
 	updatedDiscord []uint
 }
 
@@ -29,8 +30,14 @@ func (f *fakeSessionRepo) WithContext(ctx context.Context) repositories.UserSess
 	return f
 }
 
-func (f *fakeSessionRepo) ListByDiscordUserID(ctx context.Context, discordUserID string) ([]models.UserSession, error) {
-	return f.sessions, nil
+func (f *fakeSessionRepo) FindByID(ctx context.Context, id uint, discordUserID string) (*models.UserSession, error) {
+	f.lookups++
+	for _, s := range f.sessions {
+		if s.ID == id && s.DiscordUserID == discordUserID {
+			return &s, nil
+		}
+	}
+	return nil, nil
 }
 
 func (f *fakeSessionRepo) UpdateSession(ctx context.Context, session *models.UserSession) error {
@@ -39,7 +46,7 @@ func (f *fakeSessionRepo) UpdateSession(ctx context.Context, session *models.Use
 }
 
 // newTestService returns a service whose Discord token endpoint answers each refresh token with the given status.
-// Every stored access token is expired, so each session is refreshed. calls records the refresh tokens sent.
+// Every stored access token is expired, so the session is refreshed. calls records the refresh tokens sent.
 func newTestService(t *testing.T, statusByRefresh map[string]int) (*impl, *fakeSessionRepo, *[]string) {
 	t.Helper()
 	var calls []string
@@ -74,10 +81,11 @@ func newTestService(t *testing.T, statusByRefresh map[string]int) (*impl, *fakeS
 		return v
 	}
 	expired := time.Now().Add(-time.Hour)
-	repo := &fakeSessionRepo{sessions: []models.UserSession{ // newest first, as ListByDiscordUserID returns them
-		{ID: 3, EncryptedDiscordAccessToken: encrypt("access-3"), EncryptedDiscordRefreshToken: encrypt("refresh-3"), DiscordTokenExpiry: expired},
-		{ID: 2},
-		{ID: 1, EncryptedDiscordAccessToken: encrypt("access-1"), EncryptedDiscordRefreshToken: encrypt("refresh-1"), DiscordTokenExpiry: expired},
+	repo := &fakeSessionRepo{sessions: []models.UserSession{
+		{ID: 1, DiscordUserID: "u1", EncryptedDiscordAccessToken: encrypt("access-1"), EncryptedDiscordRefreshToken: encrypt("refresh-1"), DiscordTokenExpiry: expired},
+		{ID: 2, DiscordUserID: "u1"},
+		{ID: 3, DiscordUserID: "u1", EncryptedDiscordAccessToken: encrypt("access-3"), EncryptedDiscordRefreshToken: encrypt("refresh-3"), DiscordTokenExpiry: expired},
+		{ID: 4, DiscordUserID: "u2", EncryptedDiscordAccessToken: encrypt("access-4"), EncryptedDiscordRefreshToken: encrypt("refresh-4"), DiscordTokenExpiry: expired},
 	}}
 	svc := &impl{
 		oauth: &auth.OAuthSetup{
@@ -93,63 +101,73 @@ func newTestService(t *testing.T, statusByRefresh map[string]int) (*impl, *fakeS
 	return svc, repo, &calls
 }
 
-func TestDiscordUserHTTPClientFallsBackWhenRefreshRejected(t *testing.T) {
-	svc, repo, calls := newTestService(t, map[string]int{"refresh-3": http.StatusBadRequest, "refresh-1": http.StatusOK})
-	client, err := svc.DiscordUserHTTPClient(context.Background(), "u1")
+func TestDiscordUserHTTPClientUsesOnlyTheGivenSession(t *testing.T) {
+	svc, repo, calls := newTestService(t, map[string]int{"refresh-1": http.StatusOK, "refresh-3": http.StatusOK})
+	client, err := svc.DiscordUserHTTPClient(context.Background(), "u1", 1)
 	if err != nil || client == nil {
-		t.Fatalf("expected a client from the older session, got %v", err)
+		t.Fatalf("expected a client for session 1, got %v", err)
 	}
-	if strings.Join(*calls, ",") != "refresh-3,refresh-1" {
-		t.Fatalf("expected the newest session first, then the older one; got %v", *calls)
+	if strings.Join(*calls, ",") != "refresh-1" {
+		t.Fatalf("only session 1's token should be used, got %v", *calls)
 	}
 	if len(repo.updatedDiscord) != 1 || repo.updatedDiscord[0] != 1 {
 		t.Fatalf("rotated tokens should be saved to session 1 only, got %v", repo.updatedDiscord)
 	}
 }
 
-func TestDiscordUserHTTPClientTransientErrorDoesNotFallBack(t *testing.T) {
-	svc, repo, calls := newTestService(t, map[string]int{"refresh-3": http.StatusInternalServerError, "refresh-1": http.StatusOK})
-	_, err := svc.DiscordUserHTTPClient(context.Background(), "u1")
+func TestDiscordUserHTTPClientNoSessionID(t *testing.T) {
+	svc, repo, calls := newTestService(t, nil)
+	_, err := svc.DiscordUserHTTPClient(context.Background(), "u1", 0)
+	if !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("expected ErrSessionNotFound, got %v", err)
+	}
+	if repo.lookups != 0 || len(*calls) != 0 {
+		t.Fatalf("no session should be read without a session ID: lookups=%d calls=%v", repo.lookups, *calls)
+	}
+}
+
+func TestDiscordUserHTTPClientOtherUsersSession(t *testing.T) {
+	svc, _, calls := newTestService(t, map[string]int{"refresh-4": http.StatusOK})
+	_, err := svc.DiscordUserHTTPClient(context.Background(), "u1", 4)
+	if !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("expected ErrSessionNotFound, got %v", err)
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("another user's token must not be used, got %v", *calls)
+	}
+}
+
+func TestDiscordUserHTTPClientSessionWithoutDiscordToken(t *testing.T) {
+	svc, _, _ := newTestService(t, nil)
+	_, err := svc.DiscordUserHTTPClient(context.Background(), "u1", 2)
+	if !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("expected ErrSessionNotFound, got %v", err)
+	}
+}
+
+func TestDiscordUserHTTPClientRefreshRejectedDoesNotTryOtherSessions(t *testing.T) {
+	svc, repo, calls := newTestService(t, map[string]int{"refresh-3": http.StatusBadRequest, "refresh-1": http.StatusOK})
+	_, err := svc.DiscordUserHTTPClient(context.Background(), "u1", 3)
 	if !errors.Is(err, ErrDiscordTokenInvalid) {
 		t.Fatalf("expected ErrDiscordTokenInvalid, got %v", err)
 	}
 	if strings.Join(*calls, ",") != "refresh-3" {
-		t.Fatalf("a transient error must not try older sessions; got %v", *calls)
+		t.Fatalf("only session 3's token should be tried, got %v", *calls)
 	}
 	if len(repo.updatedDiscord) != 0 {
 		t.Fatalf("nothing should be saved, got %v", repo.updatedDiscord)
 	}
 }
 
-func TestDiscordUserHTTPClientAllRejected(t *testing.T) {
-	svc, _, calls := newTestService(t, map[string]int{"refresh-3": http.StatusUnauthorized, "refresh-1": http.StatusBadRequest})
-	_, err := svc.DiscordUserHTTPClient(context.Background(), "u1")
-	if !errors.Is(err, ErrDiscordTokenInvalid) {
-		t.Fatalf("expected ErrDiscordTokenInvalid, got %v", err)
-	}
-	if len(*calls) != 2 {
-		t.Fatalf("expected both sessions tried, got %v", *calls)
-	}
-}
-
-func TestDiscordUserHTTPClientNoSessions(t *testing.T) {
-	svc, repo, _ := newTestService(t, nil)
-	repo.sessions = []models.UserSession{{ID: 2}}
-	_, err := svc.DiscordUserHTTPClient(context.Background(), "u1")
-	if !errors.Is(err, ErrSessionNotFound) {
-		t.Fatalf("expected ErrSessionNotFound, got %v", err)
-	}
-}
-
-func TestDiscordUserHTTPClientDecryptErrorDoesNotFallBack(t *testing.T) {
+func TestDiscordUserHTTPClientDecryptError(t *testing.T) {
 	svc, repo, calls := newTestService(t, map[string]int{"refresh-1": http.StatusOK})
 	repo.sessions[0].EncryptedDiscordAccessToken = "not-valid-ciphertext"
-	_, err := svc.DiscordUserHTTPClient(context.Background(), "u1")
+	_, err := svc.DiscordUserHTTPClient(context.Background(), "u1", 1)
 	var httpErr *echo.HTTPError
 	if !errors.As(err, &httpErr) || httpErr.Code != http.StatusInternalServerError {
 		t.Fatalf("expected a 500, got %v", err)
 	}
 	if len(*calls) != 0 {
-		t.Fatalf("a decrypt error must not try older sessions; got %v", *calls)
+		t.Fatalf("no token request expected, got %v", *calls)
 	}
 }

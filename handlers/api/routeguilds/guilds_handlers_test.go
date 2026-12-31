@@ -17,9 +17,11 @@ import (
 // fakeGuildsService tracks bot servers for real and stubs the user's servers.
 type fakeGuildsService struct {
 	guilds.GuildsServiceImpl
+	sessionIDs []uint
 }
 
-func (f *fakeGuildsService) GetUserGuilds(ctx context.Context, userID string) ([]dto.UserGuild, error) {
+func (f *fakeGuildsService) GetUserGuilds(ctx context.Context, userID string, sessionID uint) ([]dto.UserGuild, error) {
+	f.sessionIDs = append(f.sessionIDs, sessionID)
 	return []dto.UserGuild{{ID: "1", Name: "One"}, {ID: "2", Name: "Two"}}, nil
 }
 
@@ -28,7 +30,7 @@ func getGuilds(t *testing.T) *httptest.ResponseRecorder {
 	e := echo.New()
 	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			return next(&apimw.AuthContext{Context: c, UserID: "user-1"})
+			return next(&apimw.AuthContext{Context: c, UserID: "user-1", SessionID: 7})
 		}
 	})
 	Register(e)
@@ -60,4 +62,10 @@ func TestGetGuilds(t *testing.T) {
 	// The bot joins after its session started.
 	svc.ApplyGuildCreate(&discordgo.GuildCreate{Guild: &discordgo.Guild{ID: "2"}})
 	assertGuilds(t, `{"guilds":[{"id":"2","name":"Two","icon":""}]}`)
+
+	for _, sid := range svc.sessionIDs {
+		if sid != 7 {
+			t.Fatalf("GetUserGuilds should get the caller's session 7, got %v", svc.sessionIDs)
+		}
+	}
 }
