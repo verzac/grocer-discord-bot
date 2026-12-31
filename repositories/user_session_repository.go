@@ -11,6 +11,7 @@ import (
 var _ UserSessionRepository = &UserSessionRepositoryImpl{}
 
 type UserSessionRepository interface {
+	// Deprecated: every method takes ctx, so WithContext is not needed. It will be removed in a future PR.
 	WithContext(ctx context.Context) UserSessionRepository
 	CreateSession(ctx context.Context, session *models.UserSession) error
 	FindByRefreshTokenHash(ctx context.Context, hash string) (*models.UserSession, error)
@@ -28,6 +29,7 @@ type UserSessionRepositoryImpl struct {
 	DB *gorm.DB
 }
 
+// Deprecated: every method takes ctx, so WithContext is not needed. It will be removed in a future PR.
 func (r *UserSessionRepositoryImpl) WithContext(ctx context.Context) UserSessionRepository {
 	return &UserSessionRepositoryImpl{DB: r.DB.WithContext(ctx)}
 }

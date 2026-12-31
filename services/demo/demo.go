@@ -48,7 +48,7 @@ func (s *DemoService) Login(ctx context.Context, password string) (*LoginResult,
 		return nil, ErrInvalidPassword
 	}
 
-	sess, err := s.userSessionRepo.WithContext(ctx).FindByDiscordUserID(ctx, s.demoUserID)
+	sess, err := s.userSessionRepo.FindByDiscordUserID(ctx, s.demoUserID)
 	if err != nil {
 		s.logger.Error("lookup demo session", zap.Error(err))
 		return nil, ErrInternal

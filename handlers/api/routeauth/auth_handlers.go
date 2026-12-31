@@ -137,12 +137,12 @@ func Register(
 			DiscordTokenExpiry:           token.Expiry,
 		}
 		// Other sessions of this user (other devices) are kept; only expired ones are cleaned up.
-		if err := userSessionRepo.WithContext(ctx).CreateSession(ctx, sess); err != nil {
+		if err := userSessionRepo.CreateSession(ctx, sess); err != nil {
 			logger.Error("save user session", zap.Error(err))
 			return echo.NewHTTPError(500, "Cannot issue session.")
 		}
 		now := time.Now().UTC()
-		if err := userSessionRepo.WithContext(ctx).DeleteExpiredByDiscordUserID(ctx, du.ID, now); err != nil {
+		if err := userSessionRepo.DeleteExpiredByDiscordUserID(ctx, du.ID, now); err != nil {
 			logger.Warn("delete expired user sessions", zap.Error(err))
 		}
 		if err := intentTokenRepo.DeleteExpiredByDiscordUserID(ctx, du.ID, now); err != nil {
@@ -168,7 +168,7 @@ func Register(
 			return c.NoContent(204)
 		}
 		if authContext.SessionID != 0 {
-			if err := userSessionRepo.WithContext(ctx).DeleteByID(ctx, authContext.SessionID, authContext.UserID); err != nil {
+			if err := userSessionRepo.DeleteByID(ctx, authContext.SessionID, authContext.UserID); err != nil {
 				logger.Error("delete user session on logout", zap.Error(err))
 				return echo.NewHTTPError(500, "Cannot log out.")
 			}
@@ -179,7 +179,7 @@ func Register(
 			return c.NoContent(204)
 		}
 		// Access tokens without a sid claim cannot name their session, so log out every session.
-		if err := userSessionRepo.WithContext(ctx).DeleteByDiscordUserID(ctx, authContext.UserID); err != nil {
+		if err := userSessionRepo.DeleteByDiscordUserID(ctx, authContext.UserID); err != nil {
 			logger.Error("delete user sessions on logout", zap.Error(err))
 			return echo.NewHTTPError(500, "Cannot log out.")
 		}
@@ -207,10 +207,10 @@ func Register(
 		var sess *models.UserSession
 		var err error
 		if authContext.SessionID != 0 {
-			sess, err = userSessionRepo.WithContext(ctx).FindByID(ctx, authContext.SessionID, authContext.UserID)
+			sess, err = userSessionRepo.FindByID(ctx, authContext.SessionID, authContext.UserID)
 		} else {
 			// Access tokens without a sid claim use the user's newest session.
-			sess, err = userSessionRepo.WithContext(ctx).FindByDiscordUserID(ctx, authContext.UserID)
+			sess, err = userSessionRepo.FindByDiscordUserID(ctx, authContext.UserID)
 		}
 		if err != nil {
 			logger.Error("lookup user session for intent token", zap.Error(err))
@@ -250,7 +250,7 @@ func Register(
 			return echo.NewHTTPError(401, "Refresh token is required.")
 		}
 		hash := auth.HashRefreshToken(body.RefreshToken)
-		sess, err := userSessionRepo.WithContext(ctx).FindByRefreshTokenHash(ctx, hash)
+		sess, err := userSessionRepo.FindByRefreshTokenHash(ctx, hash)
 		if err != nil {
 			logger.Error("lookup refresh session", zap.Error(err))
 			return echo.NewHTTPError(500, "Cannot refresh session.")
@@ -273,7 +273,7 @@ func Register(
 		}
 		sess.RefreshTokenHash = newHash
 		sess.RefreshTokenExpiry = time.Now().UTC().Add(auth.DefaultRefreshTokenTTL)
-		if err := userSessionRepo.WithContext(ctx).UpdateSession(ctx, sess); err != nil {
+		if err := userSessionRepo.UpdateSession(ctx, sess); err != nil {
 			logger.Error("save rotated refresh token", zap.Error(err))
 			return echo.NewHTTPError(500, "Cannot refresh session.")
 		}

@@ -18,7 +18,7 @@ func (s *impl) DiscordUserHTTPClient(ctx context.Context, discordUserID string, 
 	if sessionID == 0 {
 		return nil, ErrSessionNotFound
 	}
-	sess, err := s.repo.WithContext(ctx).FindByID(ctx, sessionID, discordUserID)
+	sess, err := s.repo.FindByID(ctx, sessionID, discordUserID)
 	if err != nil {
 		s.log.Error("load user session for discord oauth", zap.Error(err))
 		return nil, echo.NewHTTPError(500, "Cannot load session.")
@@ -91,7 +91,7 @@ func (s *impl) persistRotatedTokens(ctx context.Context, sess *models.UserSessio
 	if !fresh.Expiry.IsZero() {
 		sess.DiscordTokenExpiry = fresh.Expiry
 	}
-	if upErr := s.repo.WithContext(ctx).UpdateSession(ctx, sess); upErr != nil {
+	if upErr := s.repo.UpdateSession(ctx, sess); upErr != nil {
 		s.log.Warn("persist rotated discord tokens", zap.Error(upErr))
 	}
 }
