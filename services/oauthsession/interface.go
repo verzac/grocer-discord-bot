@@ -12,7 +12,7 @@ import (
 var Service OAuthSessionService
 
 type OAuthSessionService interface {
-	DiscordUserHTTPClient(ctx context.Context, discordUserID string) (*http.Client, error)
+	DiscordUserHTTPClient(ctx context.Context, discordUserID string, sessionID uint) (*http.Client, error)
 }
 
 type impl struct {

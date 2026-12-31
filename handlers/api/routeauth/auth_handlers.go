@@ -109,11 +109,6 @@ func Register(
 		if auth.DefaultJWTIssuer == nil {
 			return echo.NewHTTPError(500, "JWT issuer is not ready.")
 		}
-		accessJWT, err := auth.DefaultJWTIssuer.Issue(ctx, du.ID)
-		if err != nil {
-			logger.Error("issue access jwt", zap.Error(err))
-			return echo.NewHTTPError(500, "Cannot issue session.")
-		}
 		refreshPlain, refreshHash, err := auth.GenerateRefreshToken()
 		if err != nil {
 			logger.Error("issue refresh token", zap.Error(err))
@@ -132,14 +127,6 @@ func Register(
 			return echo.NewHTTPError(500, "Cannot issue session.")
 		}
 
-		if err := userSessionRepo.WithContext(ctx).DeleteByDiscordUserID(ctx, du.ID); err != nil {
-			logger.Error("delete prior user sessions", zap.Error(err))
-			return echo.NewHTTPError(500, "Cannot issue session.")
-		}
-		if err := intentTokenRepo.DeleteByDiscordUserID(ctx, du.ID); err != nil {
-			logger.Error("delete prior intent tokens", zap.Error(err))
-			return echo.NewHTTPError(500, "Cannot issue session.")
-		}
 		logger.Debug("received user info", zap.Any("userInfo", du))
 		sess := &models.UserSession{
 			DiscordUserID:                du.ID,
@@ -149,8 +136,21 @@ func Register(
 			EncryptedDiscordRefreshToken: encDiscordRefresh,
 			DiscordTokenExpiry:           token.Expiry,
 		}
-		if err := userSessionRepo.WithContext(ctx).CreateSession(ctx, sess); err != nil {
+		// Other sessions of this user (other devices) are kept; only expired ones are cleaned up.
+		if err := userSessionRepo.CreateSession(ctx, sess); err != nil {
 			logger.Error("save user session", zap.Error(err))
+			return echo.NewHTTPError(500, "Cannot issue session.")
+		}
+		now := time.Now().UTC()
+		if err := userSessionRepo.DeleteExpiredByDiscordUserID(ctx, du.ID, now); err != nil {
+			logger.Warn("delete expired user sessions", zap.Error(err))
+		}
+		if err := intentTokenRepo.DeleteExpiredByDiscordUserID(ctx, du.ID, now); err != nil {
+			logger.Warn("delete expired intent tokens", zap.Error(err))
+		}
+		accessJWT, err := auth.DefaultJWTIssuer.Issue(ctx, du.ID, sess.ID)
+		if err != nil {
+			logger.Error("issue access jwt", zap.Error(err))
 			return echo.NewHTTPError(500, "Cannot issue session.")
 		}
 
@@ -167,18 +167,18 @@ func Register(
 		if demo.Service != nil && demo.Service.IsDemoUser(authContext.UserID) {
 			return c.NoContent(204)
 		}
-		if err := userSessionRepo.WithContext(ctx).DeleteByDiscordUserID(ctx, authContext.UserID); err != nil {
+		if err := userSessionRepo.DeleteByID(ctx, authContext.SessionID, authContext.UserID); err != nil {
 			logger.Error("delete user session on logout", zap.Error(err))
 			return echo.NewHTTPError(500, "Cannot log out.")
 		}
-		if err := intentTokenRepo.DeleteByDiscordUserID(ctx, authContext.UserID); err != nil {
-			logger.Error("delete intent tokens on logout", zap.Error(err))
+		if err := intentTokenRepo.DeleteBySessionID(ctx, authContext.SessionID, authContext.UserID); err != nil {
+			logger.Error("delete intent token on logout", zap.Error(err))
 			return echo.NewHTTPError(500, "Cannot log out.")
 		}
 		return c.NoContent(204)
 	})
 
-	// Mints the user's single intent token (replacing any existing one). Auth is a Bearer JWT; see decision-docs/002-intent-tokens.md.
+	// Mints the intent token of the caller's session (replacing that session's existing one). Auth is a Bearer JWT; see decision-docs/002-intent-tokens.md and 003-concurrent-sessions.md.
 	e.POST("/auth/intent-token", func(c echo.Context) error {
 		ctx := c.Request().Context()
 		authContext := c.(*apimw.AuthContext)
@@ -192,7 +192,7 @@ func Register(
 			return echo.NewHTTPError(403, "Intent tokens are not available for demo accounts.")
 		}
 		// The access JWT outlives logout by up to its TTL; require a live session so a logged-out JWT cannot mint.
-		sess, err := userSessionRepo.WithContext(ctx).FindByDiscordUserID(ctx, authContext.UserID)
+		sess, err := userSessionRepo.FindByID(ctx, authContext.SessionID, authContext.UserID)
 		if err != nil {
 			logger.Error("lookup user session for intent token", zap.Error(err))
 			return echo.NewHTTPError(500, "Cannot issue intent token.")
@@ -207,6 +207,7 @@ func Register(
 		}
 		it := &models.IntentToken{
 			DiscordUserID: authContext.UserID,
+			SessionID:     &sess.ID,
 			TokenHash:     hash,
 			ExpiresAt:     time.Now().UTC().Add(auth.DefaultIntentTokenTTL),
 		}
@@ -230,7 +231,7 @@ func Register(
 			return echo.NewHTTPError(401, "Refresh token is required.")
 		}
 		hash := auth.HashRefreshToken(body.RefreshToken)
-		sess, err := userSessionRepo.WithContext(ctx).FindByRefreshTokenHash(ctx, hash)
+		sess, err := userSessionRepo.FindByRefreshTokenHash(ctx, hash)
 		if err != nil {
 			logger.Error("lookup refresh session", zap.Error(err))
 			return echo.NewHTTPError(500, "Cannot refresh session.")
@@ -241,7 +242,7 @@ func Register(
 		if auth.DefaultJWTIssuer == nil {
 			return echo.NewHTTPError(500, "JWT issuer is not ready.")
 		}
-		accessJWT, err := auth.DefaultJWTIssuer.Issue(ctx, sess.DiscordUserID)
+		accessJWT, err := auth.DefaultJWTIssuer.Issue(ctx, sess.DiscordUserID, sess.ID)
 		if err != nil {
 			logger.Error("issue access jwt on refresh", zap.Error(err))
 			return echo.NewHTTPError(500, "Cannot refresh session.")
@@ -253,7 +254,7 @@ func Register(
 		}
 		sess.RefreshTokenHash = newHash
 		sess.RefreshTokenExpiry = time.Now().UTC().Add(auth.DefaultRefreshTokenTTL)
-		if err := userSessionRepo.WithContext(ctx).UpdateSession(ctx, sess); err != nil {
+		if err := userSessionRepo.UpdateSession(ctx, sess); err != nil {
 			logger.Error("save rotated refresh token", zap.Error(err))
 			return echo.NewHTTPError(500, "Cannot refresh session.")
 		}

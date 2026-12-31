@@ -16,12 +16,40 @@ func TestUserAccessJWT_roundTrip(t *testing.T) {
 	require.NoError(t, err)
 	ctx := context.Background()
 
-	token, err := issuer.Issue(ctx, "183947835467759617")
+	token, err := issuer.Issue(ctx, "183947835467759617", 42)
 	require.NoError(t, err)
 
 	got, err := issuer.Verify(ctx, token)
 	require.NoError(t, err)
 	require.Equal(t, "183947835467759617", got.DiscordUserID)
+	require.Equal(t, uint(42), got.SessionID)
+}
+
+func TestUserAccessJWT_issueWithoutSessionID_errors(t *testing.T) {
+	issuer, err := NewJWTIssuer([]byte("unit-test-signing-key-32bytes!!"))
+	require.NoError(t, err)
+
+	_, err = issuer.Issue(context.Background(), "sub123", 0)
+	require.Error(t, err)
+}
+
+func TestUserAccessJWT_verifyWithoutSid_errors(t *testing.T) {
+	secret := []byte("unit-test-signing-key-32bytes!!")
+	issuer, err := NewJWTIssuer(secret)
+	require.NoError(t, err)
+
+	now := time.Now()
+	claims := jwt.RegisteredClaims{
+		Subject:   "sub123",
+		IssuedAt:  jwt.NewNumericDate(now),
+		ExpiresAt: jwt.NewNumericDate(now.Add(time.Minute)),
+	}
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(secret)
+	require.NoError(t, err)
+
+	_, err = issuer.Verify(context.Background(), token)
+	require.Error(t, err)
+	require.Equal(t, 401, VerifyErrorHTTPStatus(err))
 }
 
 func TestUserAccessJWT_wrongSecret_returns403Mapped(t *testing.T) {
@@ -33,7 +61,7 @@ func TestUserAccessJWT_wrongSecret_returns403Mapped(t *testing.T) {
 	require.NoError(t, err)
 	ctx := context.Background()
 
-	token, err := issuerA.Issue(ctx, "sub123")
+	token, err := issuerA.Issue(ctx, "sub123", 1)
 	require.NoError(t, err)
 
 	_, err = issuerB.Verify(ctx, token)

@@ -28,7 +28,7 @@ paths:
     post:
       tags: [Auth]
       summary: Exchange Discord OAuth code for GroceryBot tokens
-      description: "**Unstable (internal):** Not covered by public API stability guarantees; breaking changes may occur without a major version bump.\n\nAccepts the authorization `code`, PKCE `code_verifier`, and `redirect_uri` from the Discord OAuth flow (client-driven). Validates `redirect_uri` against the server allowlist, exchanges with Discord, and returns a GroceryBot JWT plus refresh token."
+      description: "**Unstable (internal):** Not covered by public API stability guarantees; breaking changes may occur without a major version bump.\n\nAccepts the authorization `code`, PKCE `code_verifier`, and `redirect_uri` from the Discord OAuth flow (client-driven). Validates `redirect_uri` against the server allowlist, exchanges with Discord, and returns a GroceryBot JWT plus refresh token.\n\nEach login creates a new session, so a user can be signed in on several devices at once. Other sessions of the user are kept; only expired ones are removed. The JWT carries the session ID in its `sid` claim."
       security: []
       requestBody:
         required: true
@@ -78,7 +78,7 @@ paths:
     post:
       tags: [Auth]
       summary: Log out (revoke session)
-      description: "**Unstable (internal):** Not covered by public API stability guarantees; breaking changes may occur without a major version bump.\n\nDeletes the authenticated user's session(s). Requires `Authorization: Bearer` with the GroceryBot JWT. Does not use `X-Guild-ID`."
+      description: "**Unstable (internal):** Not covered by public API stability guarantees; breaking changes may occur without a major version bump.\n\nDeletes the session named by the JWT's `sid` claim, and that session's intent token. The user's other sessions are kept. Requires `Authorization: Bearer` with the GroceryBot JWT. Does not use `X-Guild-ID`."
       security:
         - bearerAuth: []
       responses:
@@ -92,7 +92,7 @@ paths:
     post:
       tags: [Auth]
       summary: Mint an intent token
-      description: "**Unstable (internal):** Not covered by public API stability guarantees; breaking changes may occur without a major version bump.\n\nIssues a long-lived, narrowly scoped intent token for the authenticated user, for clients that cannot share the refreshing session (e.g. a Siri App Intent on a locked device). Requires `Authorization: Bearer` with the GroceryBot JWT. Does not use `X-Guild-ID` and takes no request body.\n\nEach user has at most one intent token: minting replaces the user's previous intent token. Intent tokens are also revoked by `POST /auth/token` (new login) and `POST /auth/logout`. The lifetime is fixed at 30 days and is not extended on use. Demo accounts cannot mint intent tokens. The server can turn intent tokens off: minting then returns 403 and existing tokens get 401.\n\nThe token is accepted only on `POST /groceries`, as `Authorization: Bearer gbi_...` together with `X-Guild-ID`; every other endpoint, including this one, returns 403 for it."
+      description: "**Unstable (internal):** Not covered by public API stability guarantees; breaking changes may occur without a major version bump.\n\nIssues a long-lived, narrowly scoped intent token for the authenticated user, for clients that cannot share the refreshing session (e.g. a Siri App Intent on a locked device). Requires `Authorization: Bearer` with the GroceryBot JWT. Does not use `X-Guild-ID` and takes no request body.\n\nEach session has at most one intent token: minting replaces the previous intent token of the caller's session (named by the JWT's `sid` claim). Other sessions' intent tokens are kept. `POST /auth/logout` revokes the session's intent token; a new login does not revoke other sessions' tokens. The lifetime is fixed at 30 days and is not extended on use. Demo accounts cannot mint intent tokens. The server can turn intent tokens off: minting then returns 403 and existing tokens get 401.\n\nThe token is accepted only on `POST /groceries`, as `Authorization: Bearer gbi_...` together with `X-Guild-ID`; every other endpoint, including this one, returns 403 for it."
       security:
         - bearerAuth: []
       responses:
@@ -577,4 +577,4 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: GroceryBot JWT from POST /auth/token or POST /auth/refresh. On grocery and registration routes, send `X-Guild-ID` to select the target server.
+      description: GroceryBot JWT from POST /auth/token or POST /auth/refresh. It carries the session ID in a `sid` claim; a JWT without `sid` gets 401. On grocery and registration routes, send `X-Guild-ID` to select the target server.

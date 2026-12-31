@@ -10,10 +10,11 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// DiscordUserHTTPClient returns an HTTP client that sends requests with the user's Discord OAuth access token.
-// It refreshes the token via oauth2.TokenSource when needed and best-effort persists rotated tokens to user_sessions.
-func (s *impl) DiscordUserHTTPClient(ctx context.Context, discordUserID string) (*http.Client, error) {
-	sess, err := s.repo.WithContext(ctx).FindByDiscordUserID(ctx, discordUserID)
+// DiscordUserHTTPClient returns an HTTP client that sends requests with the Discord OAuth access token stored on the
+// caller's own session. It reads only that session (scoped to discordUserID), never another one. It refreshes the
+// token via oauth2.TokenSource when needed and best-effort persists rotated tokens to that session's row.
+func (s *impl) DiscordUserHTTPClient(ctx context.Context, discordUserID string, sessionID uint) (*http.Client, error) {
+	sess, err := s.repo.FindByID(ctx, sessionID, discordUserID)
 	if err != nil {
 		s.log.Error("load user session for discord oauth", zap.Error(err))
 		return nil, echo.NewHTTPError(500, "Cannot load session.")
@@ -73,7 +74,7 @@ func (s *impl) persistRotatedTokens(ctx context.Context, sess *models.UserSessio
 		if !fresh.Expiry.IsZero() {
 			sess.DiscordTokenExpiry = fresh.Expiry
 		}
-		if upErr := s.repo.WithContext(ctx).UpdateSession(ctx, sess); upErr != nil {
+		if upErr := s.repo.UpdateSession(ctx, sess); upErr != nil {
 			s.log.Warn("persist rotated discord tokens", zap.Error(upErr))
 		}
 		return
@@ -81,7 +82,7 @@ func (s *impl) persistRotatedTokens(ctx context.Context, sess *models.UserSessio
 	if !fresh.Expiry.IsZero() {
 		sess.DiscordTokenExpiry = fresh.Expiry
 	}
-	if upErr := s.repo.WithContext(ctx).UpdateSession(ctx, sess); upErr != nil {
+	if upErr := s.repo.UpdateSession(ctx, sess); upErr != nil {
 		s.log.Warn("persist rotated discord tokens", zap.Error(upErr))
 	}
 }

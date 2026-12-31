@@ -30,6 +30,8 @@ type AuthContext struct {
 	// UserID is set for Bearer auth (JWT sub); empty for Basic auth.
 	UserID  string
 	GuildID string
+	// SessionID is the user_sessions row named by the JWT's sid claim, which every JWT has; 0 for Basic auth and intent tokens.
+	SessionID uint
 	// IsIntentToken is true when the request authenticated with a "gbi_" intent token.
 	IsIntentToken bool
 }
@@ -100,14 +102,14 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 
 	// verifyBearerGuild resolves X-Guild-ID and checks that both the user and the bot are in that guild.
 	// logPrefix identifies the credential type in debug logs.
-	verifyBearerGuild := func(c echo.Context, discordUserID string, logPrefix string) (string, error) {
+	verifyBearerGuild := func(c echo.Context, discordUserID string, sessionID uint, logPrefix string) (string, error) {
 		guildID := strings.TrimSpace(c.Request().Header.Get(HeaderXGuildID))
 		if guildID == "" {
 			return "", echo.NewHTTPError(400, "X-Guild-ID header is required.")
 		}
 
 		// is the user in the guild?
-		userGuilds, err := guilds.Service.GetUserGuilds(c.Request().Context(), discordUserID)
+		userGuilds, err := guilds.Service.GetUserGuilds(c.Request().Context(), discordUserID, sessionID)
 		if err != nil {
 			return "", err
 		}
@@ -169,11 +171,17 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 				groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultExpired)
 				return errInvalidToken
 			}
+			// Every intent token has a session_id since migration 000015.
+			if it.SessionID == nil {
+				groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultInvalid)
+				return errInvalidToken
+			}
 			discordUserID := it.DiscordUserID
+			sessionID := *it.SessionID
 			c.Set(CtxKeyIdentifier, discordUserID)
 
 			return rateLimitMiddlewareWithMetrics(method)(func(c echo.Context) error {
-				guildID, err := verifyBearerGuild(c, discordUserID, "intent token auth")
+				guildID, err := verifyBearerGuild(c, discordUserID, sessionID, "intent token auth")
 				if err != nil {
 					groprometheus.IncrementAPIAuth(method, guildCheckResult(err))
 					return err
@@ -280,6 +288,7 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 				}
 				logger.Debug("got discord user id", zap.String("DiscordUserID", userInfo.DiscordUserID))
 				discordUserID := userInfo.DiscordUserID
+				sessionID := userInfo.SessionID
 				c.Set(CtxKeyIdentifier, discordUserID)
 
 				return rateLimitMiddlewareWithMetrics(method)(func(c echo.Context) error {
@@ -287,12 +296,13 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 					if _, ok := bearerPathSkipGuildIDCheckMap[path]; ok {
 						groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultOK)
 						return next(&AuthContext{
-							Context: c,
-							UserID:  discordUserID,
-							GuildID: "",
+							Context:   c,
+							UserID:    discordUserID,
+							GuildID:   "",
+							SessionID: sessionID,
 						})
 					}
-					guildID, err := verifyBearerGuild(c, discordUserID, "bearer auth")
+					guildID, err := verifyBearerGuild(c, discordUserID, sessionID, "bearer auth")
 					if err != nil {
 						groprometheus.IncrementAPIAuth(method, guildCheckResult(err))
 						return err
@@ -300,9 +310,10 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 
 					groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultOK)
 					return next(&AuthContext{
-						Context: c,
-						UserID:  discordUserID,
-						GuildID: guildID,
+						Context:   c,
+						UserID:    discordUserID,
+						GuildID:   guildID,
+						SessionID: sessionID,
 					})
 				})(c)
 			default:

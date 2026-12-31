@@ -48,7 +48,7 @@ func (s *DemoService) Login(ctx context.Context, password string) (*LoginResult,
 		return nil, ErrInvalidPassword
 	}
 
-	sess, err := s.userSessionRepo.WithContext(ctx).FindByDiscordUserID(ctx, s.demoUserID)
+	sess, err := s.userSessionRepo.FindByDiscordUserID(ctx, s.demoUserID)
 	if err != nil {
 		s.logger.Error("lookup demo session", zap.Error(err))
 		return nil, ErrInternal
@@ -61,7 +61,7 @@ func (s *DemoService) Login(ctx context.Context, password string) (*LoginResult,
 	if auth.DefaultJWTIssuer == nil {
 		return nil, ErrInternal
 	}
-	accessJWT, err := auth.DefaultJWTIssuer.Issue(ctx, s.demoUserID)
+	accessJWT, err := auth.DefaultJWTIssuer.Issue(ctx, s.demoUserID, sess.ID)
 	if err != nil {
 		s.logger.Error("issue access jwt", zap.Error(err))
 		return nil, ErrInternal

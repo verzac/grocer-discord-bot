@@ -189,7 +189,7 @@ func RegisterAndStart(logger *zap.Logger, db *gorm.DB, grobotVersion string, dis
 		}
 
 		// Delete the entry
-		if err := groceryEntryRepo.WithContext(ctx).Delete(ctx, &entry); err != nil {
+		if err := groceryEntryRepo.Delete(ctx, &entry); err != nil {
 			return err
 		}
 

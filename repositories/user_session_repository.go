@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"time"
 
 	"github.com/verzac/grocer-discord-bot/models"
 	"gorm.io/gorm"
@@ -10,18 +11,24 @@ import (
 var _ UserSessionRepository = &UserSessionRepositoryImpl{}
 
 type UserSessionRepository interface {
+	// Deprecated: every method takes ctx, so WithContext is not needed. It will be removed in a future PR.
 	WithContext(ctx context.Context) UserSessionRepository
 	CreateSession(ctx context.Context, session *models.UserSession) error
 	FindByRefreshTokenHash(ctx context.Context, hash string) (*models.UserSession, error)
+	// FindByDiscordUserID returns the user's newest session, or nil when there is none.
 	FindByDiscordUserID(ctx context.Context, discordUserID string) (*models.UserSession, error)
+	// FindByID returns the session only if it belongs to discordUserID.
+	FindByID(ctx context.Context, id uint, discordUserID string) (*models.UserSession, error)
 	UpdateSession(ctx context.Context, session *models.UserSession) error
-	DeleteByDiscordUserID(ctx context.Context, discordUserID string) error
+	DeleteByID(ctx context.Context, id uint, discordUserID string) error
+	DeleteExpiredByDiscordUserID(ctx context.Context, discordUserID string, now time.Time) error
 }
 
 type UserSessionRepositoryImpl struct {
 	DB *gorm.DB
 }
 
+// Deprecated: every method takes ctx, so WithContext is not needed. It will be removed in a future PR.
 func (r *UserSessionRepositoryImpl) WithContext(ctx context.Context) UserSessionRepository {
 	return &UserSessionRepositoryImpl{DB: r.DB.WithContext(ctx)}
 }
@@ -43,7 +50,18 @@ func (r *UserSessionRepositoryImpl) FindByRefreshTokenHash(ctx context.Context, 
 
 func (r *UserSessionRepositoryImpl) FindByDiscordUserID(ctx context.Context, discordUserID string) (*models.UserSession, error) {
 	var s models.UserSession
-	if err := r.DB.WithContext(ctx).Where("discord_user_id = ?", discordUserID).First(&s).Error; err != nil {
+	if err := r.DB.WithContext(ctx).Where("discord_user_id = ?", discordUserID).Order("id DESC").First(&s).Error; err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &s, nil
+}
+
+func (r *UserSessionRepositoryImpl) FindByID(ctx context.Context, id uint, discordUserID string) (*models.UserSession, error) {
+	var s models.UserSession
+	if err := r.DB.WithContext(ctx).Where("id = ? AND discord_user_id = ?", id, discordUserID).First(&s).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, nil
 		}
@@ -56,6 +74,10 @@ func (r *UserSessionRepositoryImpl) UpdateSession(ctx context.Context, session *
 	return r.DB.WithContext(ctx).Save(session).Error
 }
 
-func (r *UserSessionRepositoryImpl) DeleteByDiscordUserID(ctx context.Context, discordUserID string) error {
-	return r.DB.WithContext(ctx).Where("discord_user_id = ?", discordUserID).Delete(&models.UserSession{}).Error
+func (r *UserSessionRepositoryImpl) DeleteByID(ctx context.Context, id uint, discordUserID string) error {
+	return r.DB.WithContext(ctx).Where("id = ? AND discord_user_id = ?", id, discordUserID).Delete(&models.UserSession{}).Error
+}
+
+func (r *UserSessionRepositoryImpl) DeleteExpiredByDiscordUserID(ctx context.Context, discordUserID string, now time.Time) error {
+	return r.DB.WithContext(ctx).Where("discord_user_id = ? AND refresh_token_expiry < ?", discordUserID, now).Delete(&models.UserSession{}).Error
 }
