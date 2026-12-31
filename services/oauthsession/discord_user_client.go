@@ -14,9 +14,6 @@ import (
 // caller's own session. It reads only that session (scoped to discordUserID), never another one. It refreshes the
 // token via oauth2.TokenSource when needed and best-effort persists rotated tokens to that session's row.
 func (s *impl) DiscordUserHTTPClient(ctx context.Context, discordUserID string, sessionID uint) (*http.Client, error) {
-	if sessionID == 0 {
-		return nil, ErrSessionNotFound
-	}
 	sess, err := s.repo.FindByID(ctx, sessionID, discordUserID)
 	if err != nil {
 		s.log.Error("load user session for discord oauth", zap.Error(err))

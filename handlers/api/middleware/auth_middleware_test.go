@@ -194,7 +194,7 @@ func (f *fakeGuildsService) GetUserGuilds(ctx context.Context, userID string, se
 }
 
 func TestBearerGuildCheckBotMembership(t *testing.T) {
-	jwtToken, err := auth.DefaultJWTIssuer.Issue(context.Background(), "user-1", 0)
+	jwtToken, err := auth.DefaultJWTIssuer.Issue(context.Background(), "user-1", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,6 +273,28 @@ func TestJWTExpiredCountsAsExpired(t *testing.T) {
 		t.Fatalf("got status %d nextCalled=%v, want 401 without next", status, nextCalled)
 	}
 	assertAuthCountDelta(t, groprometheus.AuthMethodJWT, groprometheus.AuthResultExpired, before, 1)
+}
+
+func TestBearerJWTWithoutSidRejected(t *testing.T) {
+	now := time.Now()
+	claims := auth.UserJWTClaims{RegisteredClaims: jwt.RegisteredClaims{
+		Subject:   "user-1",
+		IssuedAt:  jwt.NewNumericDate(now),
+		ExpiresAt: jwt.NewNumericDate(now.Add(time.Minute)),
+	}}
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte("test-signing-key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	before := authCount(groprometheus.AuthMethodJWT, groprometheus.AuthResultInvalid)
+	for _, path := range []string{"/auth/logout", "/groceries"} {
+		status, nextCalled := runAuth(t, newFakeIntentTokenRepo(), http.MethodPost, path, "Bearer "+token, "1")
+		if status != http.StatusUnauthorized || nextCalled {
+			t.Fatalf("%s: got status %d nextCalled=%v, want 401 without next", path, status, nextCalled)
+		}
+	}
+	assertAuthCountDelta(t, groprometheus.AuthMethodJWT, groprometheus.AuthResultInvalid, before, 2)
 }
 
 func TestGuildCheckResult(t *testing.T) {
@@ -386,7 +408,7 @@ func TestBearerSessionIDFromSidClaim(t *testing.T) {
 	for _, tc := range []struct {
 		path string
 		sid  uint
-	}{{"/auth/logout", 0}, {"/auth/logout", 7}, {"/groceries", 0}, {"/groceries", 7}} {
+	}{{"/auth/logout", 7}, {"/groceries", 7}} {
 		sid := tc.sid
 		token, err := auth.DefaultJWTIssuer.Issue(context.Background(), "user-1", sid)
 		if err != nil {

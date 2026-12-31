@@ -116,13 +116,13 @@ func TestDiscordUserHTTPClientUsesOnlyTheGivenSession(t *testing.T) {
 }
 
 func TestDiscordUserHTTPClientNoSessionID(t *testing.T) {
-	svc, repo, calls := newTestService(t, nil)
+	svc, _, calls := newTestService(t, nil)
 	_, err := svc.DiscordUserHTTPClient(context.Background(), "u1", 0)
 	if !errors.Is(err, ErrSessionNotFound) {
 		t.Fatalf("expected ErrSessionNotFound, got %v", err)
 	}
-	if repo.lookups != 0 || len(*calls) != 0 {
-		t.Fatalf("no session should be read without a session ID: lookups=%d calls=%v", repo.lookups, *calls)
+	if len(*calls) != 0 {
+		t.Fatalf("Discord should not be called without a session: calls=%v", *calls)
 	}
 }
 

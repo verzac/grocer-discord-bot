@@ -65,8 +65,12 @@ func TestMigration000015BackfillsAndReverts(t *testing.T) {
 	if v := sessionOf("u2"); !v.Valid || v.Int64 != 8 {
 		t.Fatalf("u2's token should be linked to session 8, got %+v", v)
 	}
-	if v := sessionOf("u3"); v.Valid {
-		t.Fatalf("u3 has no session; its token should keep a NULL session_id, got %+v", v)
+	var u3Tokens int
+	if err := sqlDB.QueryRow("SELECT COUNT(*) FROM intent_tokens WHERE discord_user_id = 'u3'").Scan(&u3Tokens); err != nil {
+		t.Fatal(err)
+	}
+	if u3Tokens != 0 {
+		t.Fatalf("u3 has no session; its token should be deleted, got %d", u3Tokens)
 	}
 	// After 000015 a user may hold one token per session.
 	exec("INSERT INTO intent_tokens (discord_user_id, session_id, token_hash, expires_at) VALUES ('u1', 9, 'h4', '2030-01-01')")

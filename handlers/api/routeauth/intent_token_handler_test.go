@@ -183,16 +183,16 @@ func serveAuthRouteWithBody(t *testing.T, sessions *fakeUserSessionRepo, repo *f
 	return rec
 }
 
-// mintIntentToken calls POST /auth/intent-token for a JWT without a sid claim.
-func mintIntentToken(t *testing.T, repo *fakeIntentTokenRepo, userID string, isIntentToken bool) *httptest.ResponseRecorder {
+// mintIntentToken calls POST /auth/intent-token for a JWT whose sid claim is sessionID.
+func mintIntentToken(t *testing.T, repo *fakeIntentTokenRepo, userID string, sessionID uint, isIntentToken bool) *httptest.ResponseRecorder {
 	t.Helper()
 	return serveAuthRoute(t, newFakeUserSessionRepo(), repo, "/auth/intent-token",
-		apimw.AuthContext{UserID: userID, IsIntentToken: isIntentToken})
+		apimw.AuthContext{UserID: userID, SessionID: sessionID, IsIntentToken: isIntentToken})
 }
 
 func TestMintIntentToken(t *testing.T) {
 	repo := &fakeIntentTokenRepo{}
-	rec := mintIntentToken(t, repo, "user-1", false)
+	rec := mintIntentToken(t, repo, "user-1", 1, false)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -230,7 +230,7 @@ func TestMintIntentTokenForbidden(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			repo := &fakeIntentTokenRepo{}
-			rec := mintIntentToken(t, repo, tc.userID, tc.isIntentToken)
+			rec := mintIntentToken(t, repo, tc.userID, 1, tc.isIntentToken)
 			if rec.Code != http.StatusForbidden {
 				t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
 			}
@@ -243,7 +243,7 @@ func TestMintIntentTokenForbidden(t *testing.T) {
 
 func TestMintIntentTokenWithoutSession(t *testing.T) {
 	repo := &fakeIntentTokenRepo{}
-	rec := mintIntentToken(t, repo, "logged-out-user", false)
+	rec := mintIntentToken(t, repo, "logged-out-user", 99, false)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -256,7 +256,7 @@ func TestMintIntentTokenDisabled(t *testing.T) {
 	t.Setenv("DISABLE_INTENT_TOKENS", "true")
 
 	repo := &fakeIntentTokenRepo{}
-	rec := mintIntentToken(t, repo, "user-1", false)
+	rec := mintIntentToken(t, repo, "user-1", 1, false)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -274,17 +274,6 @@ func TestMintIntentTokenUsesSidSession(t *testing.T) {
 	}
 	if len(repo.upserted) != 1 || repo.upserted[0].SessionID == nil || *repo.upserted[0].SessionID != 1 {
 		t.Fatalf("expected a token for session 1, got %+v", repo.upserted)
-	}
-}
-
-func TestMintIntentTokenWithoutSidUsesNewestSession(t *testing.T) {
-	repo := &fakeIntentTokenRepo{}
-	rec := mintIntentToken(t, repo, "user-1", false)
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
-	}
-	if len(repo.upserted) != 1 || repo.upserted[0].SessionID == nil || *repo.upserted[0].SessionID != 3 {
-		t.Fatalf("expected a token for the newest session (3), got %+v", repo.upserted)
 	}
 }
 
@@ -312,21 +301,6 @@ func TestLogoutWithSidDeletesOnlyThatSession(t *testing.T) {
 	}
 	if len(repo.deletedSessions) != 1 || repo.deletedSessions[0] != "3/user-1" || len(repo.deletedFor) != 0 {
 		t.Fatalf("expected only session 3's intent token deleted: %+v", repo)
-	}
-}
-
-func TestLogoutWithoutSidDeletesAllSessions(t *testing.T) {
-	sessions := newFakeUserSessionRepo()
-	repo := &fakeIntentTokenRepo{}
-	rec := serveAuthRoute(t, sessions, repo, "/auth/logout", apimw.AuthContext{UserID: "user-1"})
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
-	}
-	if len(sessions.deletedFor) != 1 || sessions.deletedFor[0] != "user-1" || len(sessions.deletedIDs) != 0 {
-		t.Fatalf("expected all of user-1's sessions deleted: %+v", sessions)
-	}
-	if len(repo.deletedFor) != 1 || repo.deletedFor[0] != "user-1" || len(repo.deletedSessions) != 0 {
-		t.Fatalf("expected all of user-1's intent tokens deleted: %+v", repo)
 	}
 }
 

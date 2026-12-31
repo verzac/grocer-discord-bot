@@ -167,24 +167,12 @@ func Register(
 		if demo.Service != nil && demo.Service.IsDemoUser(authContext.UserID) {
 			return c.NoContent(204)
 		}
-		if authContext.SessionID != 0 {
-			if err := userSessionRepo.DeleteByID(ctx, authContext.SessionID, authContext.UserID); err != nil {
-				logger.Error("delete user session on logout", zap.Error(err))
-				return echo.NewHTTPError(500, "Cannot log out.")
-			}
-			if err := intentTokenRepo.DeleteBySessionID(ctx, authContext.SessionID, authContext.UserID); err != nil {
-				logger.Error("delete intent token on logout", zap.Error(err))
-				return echo.NewHTTPError(500, "Cannot log out.")
-			}
-			return c.NoContent(204)
-		}
-		// Access tokens without a sid claim cannot name their session, so log out every session.
-		if err := userSessionRepo.DeleteByDiscordUserID(ctx, authContext.UserID); err != nil {
-			logger.Error("delete all user sessions on logout", zap.Error(err))
+		if err := userSessionRepo.DeleteByID(ctx, authContext.SessionID, authContext.UserID); err != nil {
+			logger.Error("delete user session on logout", zap.Error(err))
 			return echo.NewHTTPError(500, "Cannot log out.")
 		}
-		if err := intentTokenRepo.DeleteByDiscordUserID(ctx, authContext.UserID); err != nil {
-			logger.Error("delete intent tokens on logout", zap.Error(err))
+		if err := intentTokenRepo.DeleteBySessionID(ctx, authContext.SessionID, authContext.UserID); err != nil {
+			logger.Error("delete intent token on logout", zap.Error(err))
 			return echo.NewHTTPError(500, "Cannot log out.")
 		}
 		return c.NoContent(204)
@@ -204,14 +192,7 @@ func Register(
 			return echo.NewHTTPError(403, "Intent tokens are not available for demo accounts.")
 		}
 		// The access JWT outlives logout by up to its TTL; require a live session so a logged-out JWT cannot mint.
-		var sess *models.UserSession
-		var err error
-		if authContext.SessionID != 0 {
-			sess, err = userSessionRepo.FindByID(ctx, authContext.SessionID, authContext.UserID)
-		} else {
-			// Access tokens without a sid claim use the user's newest session.
-			sess, err = userSessionRepo.FindByDiscordUserID(ctx, authContext.UserID)
-		}
+		sess, err := userSessionRepo.FindByID(ctx, authContext.SessionID, authContext.UserID)
 		if err != nil {
 			logger.Error("lookup user session for intent token", zap.Error(err))
 			return echo.NewHTTPError(500, "Cannot issue intent token.")

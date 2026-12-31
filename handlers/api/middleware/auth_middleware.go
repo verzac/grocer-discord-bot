@@ -30,7 +30,7 @@ type AuthContext struct {
 	// UserID is set for Bearer auth (JWT sub); empty for Basic auth.
 	UserID  string
 	GuildID string
-	// SessionID is the user_sessions row named by the JWT's sid claim; 0 for Basic auth, intent tokens and JWTs without sid.
+	// SessionID is the user_sessions row named by the JWT's sid claim, which every JWT has; 0 for Basic auth and intent tokens.
 	SessionID uint
 	// IsIntentToken is true when the request authenticated with a "gbi_" intent token.
 	IsIntentToken bool
@@ -172,8 +172,7 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 				return errInvalidToken
 			}
 			discordUserID := it.DiscordUserID
-			// session_id is nil only for a pre-migration token whose user had no session (see migration 000015). It then
-			// gets 0 and fails the guild check on a cache miss, as it already did without a session.
+			// Every intent token has a session_id since migration 000015; the nil check only guards the pointer.
 			var sessionID uint
 			if it.SessionID != nil {
 				sessionID = *it.SessionID

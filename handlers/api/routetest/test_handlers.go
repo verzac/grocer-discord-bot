@@ -20,14 +20,15 @@ func Register(e *echo.Echo, logger *zap.Logger) {
 		if forParam != "" {
 			discordUserID = forParam
 		}
-		var sessionID uint
-		if sidParam := c.QueryParam("sid"); sidParam != "" {
-			v, err := strconv.ParseUint(sidParam, 10, 32)
-			if err != nil {
-				return echo.NewHTTPError(400, "sid must be a non-negative integer.")
-			}
-			sessionID = uint(v)
+		sidParam := c.QueryParam("sid")
+		if sidParam == "" {
+			return echo.NewHTTPError(400, "sid is required.")
 		}
+		v, err := strconv.ParseUint(sidParam, 10, 32)
+		if err != nil || v == 0 {
+			return echo.NewHTTPError(400, "sid must be a positive integer.")
+		}
+		sessionID := uint(v)
 		tokenStr, err := auth.DefaultJWTIssuer.Issue(ctx, discordUserID, sessionID)
 		if err != nil {
 			return echo.NewHTTPError(500, err.Error())
