@@ -21,7 +21,6 @@ import (
 )
 
 type fakeIntentTokenRepo struct {
-	deletedFor      []string
 	deletedSessions []string // "sessionID/discordUserID"
 	upserted        []*models.IntentToken
 }
@@ -37,11 +36,6 @@ func (f *fakeIntentTokenRepo) FindByTokenHash(ctx context.Context, hash string) 
 	return nil, nil
 }
 
-func (f *fakeIntentTokenRepo) DeleteByDiscordUserID(ctx context.Context, discordUserID string) error {
-	f.deletedFor = append(f.deletedFor, discordUserID)
-	return nil
-}
-
 func (f *fakeIntentTokenRepo) DeleteBySessionID(ctx context.Context, sessionID uint, discordUserID string) error {
 	f.deletedSessions = append(f.deletedSessions, fmt.Sprintf("%d/%s", sessionID, discordUserID))
 	return nil
@@ -55,7 +49,6 @@ func (f *fakeIntentTokenRepo) DeleteExpiredByDiscordUserID(ctx context.Context, 
 type fakeUserSessionRepo struct {
 	sessions          []models.UserSession
 	deletedIDs        []string // "id/discordUserID"
-	deletedFor        []string
 	refreshUpdates    []uint
 	deletedExpiredFor []string
 }
@@ -140,11 +133,6 @@ func (f *fakeUserSessionRepo) DeleteByID(ctx context.Context, id uint, discordUs
 	return nil
 }
 
-func (f *fakeUserSessionRepo) DeleteByDiscordUserID(ctx context.Context, discordUserID string) error {
-	f.deletedFor = append(f.deletedFor, discordUserID)
-	return nil
-}
-
 func (f *fakeUserSessionRepo) DeleteExpiredByDiscordUserID(ctx context.Context, discordUserID string, now time.Time) error {
 	f.deletedExpiredFor = append(f.deletedExpiredFor, discordUserID)
 	return nil
@@ -203,8 +191,8 @@ func TestMintIntentToken(t *testing.T) {
 	if !strings.HasPrefix(body.IntentToken, auth.IntentTokenPrefix) || body.ExpiresIn != 2592000 {
 		t.Fatalf("unexpected body: %+v", body)
 	}
-	if len(repo.deletedFor) != 0 {
-		t.Fatalf("mint should replace via upsert, not delete; got deletes for %v", repo.deletedFor)
+	if len(repo.deletedSessions) != 0 {
+		t.Fatalf("mint should replace via upsert, not delete; got deletes for %v", repo.deletedSessions)
 	}
 	if len(repo.upserted) != 1 {
 		t.Fatalf("expected one token upserted, got %d", len(repo.upserted))
@@ -234,7 +222,7 @@ func TestMintIntentTokenForbidden(t *testing.T) {
 			if rec.Code != http.StatusForbidden {
 				t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
 			}
-			if len(repo.deletedFor) != 0 || len(repo.upserted) != 0 {
+			if len(repo.deletedSessions) != 0 || len(repo.upserted) != 0 {
 				t.Fatalf("repository must not be touched: %+v", repo)
 			}
 		})
@@ -296,10 +284,10 @@ func TestLogoutWithSidDeletesOnlyThatSession(t *testing.T) {
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
 	}
-	if len(sessions.deletedIDs) != 1 || sessions.deletedIDs[0] != "3/user-1" || len(sessions.deletedFor) != 0 {
+	if len(sessions.deletedIDs) != 1 || sessions.deletedIDs[0] != "3/user-1" {
 		t.Fatalf("expected only session 3 deleted: %+v", sessions)
 	}
-	if len(repo.deletedSessions) != 1 || repo.deletedSessions[0] != "3/user-1" || len(repo.deletedFor) != 0 {
+	if len(repo.deletedSessions) != 1 || repo.deletedSessions[0] != "3/user-1" {
 		t.Fatalf("expected only session 3's intent token deleted: %+v", repo)
 	}
 }

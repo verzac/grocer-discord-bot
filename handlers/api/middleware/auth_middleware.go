@@ -171,12 +171,13 @@ func AuthMiddleware(apiKeyRepo repositories.ApiClientRepository, intentTokenRepo
 				groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultExpired)
 				return errInvalidToken
 			}
-			discordUserID := it.DiscordUserID
-			// Every intent token has a session_id since migration 000015; the nil check only guards the pointer.
-			var sessionID uint
-			if it.SessionID != nil {
-				sessionID = *it.SessionID
+			// Every intent token has a session_id since migration 000015.
+			if it.SessionID == nil {
+				groprometheus.IncrementAPIAuth(method, groprometheus.AuthResultInvalid)
+				return errInvalidToken
 			}
+			discordUserID := it.DiscordUserID
+			sessionID := *it.SessionID
 			c.Set(CtxKeyIdentifier, discordUserID)
 
 			return rateLimitMiddlewareWithMetrics(method)(func(c echo.Context) error {

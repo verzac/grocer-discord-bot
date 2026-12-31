@@ -125,15 +125,6 @@ func TestIntentTokenRepository(t *testing.T) {
 		t.Fatalf("unexpired token must survive, got %d", n)
 	}
 
-	if err := r.DeleteByDiscordUserID(ctx, "u1"); err != nil {
-		t.Fatal(err)
-	}
-	if n := countFor("u1"); n != 0 {
-		t.Fatalf("expected u1 tokens deleted, got %d", n)
-	}
-	if n := countFor("u2"); n != 1 {
-		t.Fatalf("deleting u1 must not affect u2, got %d", n)
-	}
 	if it, err := r.FindByTokenHash(ctx, "missing"); err != nil || it != nil {
 		t.Fatalf("missing token should return nil, nil: %+v %v", it, err)
 	}

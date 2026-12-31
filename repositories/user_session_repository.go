@@ -21,7 +21,6 @@ type UserSessionRepository interface {
 	FindByID(ctx context.Context, id uint, discordUserID string) (*models.UserSession, error)
 	UpdateSession(ctx context.Context, session *models.UserSession) error
 	DeleteByID(ctx context.Context, id uint, discordUserID string) error
-	DeleteByDiscordUserID(ctx context.Context, discordUserID string) error
 	DeleteExpiredByDiscordUserID(ctx context.Context, discordUserID string, now time.Time) error
 }
 
@@ -77,10 +76,6 @@ func (r *UserSessionRepositoryImpl) UpdateSession(ctx context.Context, session *
 
 func (r *UserSessionRepositoryImpl) DeleteByID(ctx context.Context, id uint, discordUserID string) error {
 	return r.DB.WithContext(ctx).Where("id = ? AND discord_user_id = ?", id, discordUserID).Delete(&models.UserSession{}).Error
-}
-
-func (r *UserSessionRepositoryImpl) DeleteByDiscordUserID(ctx context.Context, discordUserID string) error {
-	return r.DB.WithContext(ctx).Where("discord_user_id = ?", discordUserID).Delete(&models.UserSession{}).Error
 }
 
 func (r *UserSessionRepositoryImpl) DeleteExpiredByDiscordUserID(ctx context.Context, discordUserID string, now time.Time) error {

@@ -38,10 +38,6 @@ func (f *fakeIntentTokenRepo) FindByTokenHash(ctx context.Context, hash string) 
 	return f.byHash[hash], nil
 }
 
-func (f *fakeIntentTokenRepo) DeleteByDiscordUserID(ctx context.Context, discordUserID string) error {
-	return errors.New("not implemented")
-}
-
 func (f *fakeIntentTokenRepo) DeleteBySessionID(ctx context.Context, sessionID uint, discordUserID string) error {
 	return errors.New("not implemented")
 }
@@ -275,6 +271,23 @@ func TestJWTExpiredCountsAsExpired(t *testing.T) {
 	assertAuthCountDelta(t, groprometheus.AuthMethodJWT, groprometheus.AuthResultExpired, before, 1)
 }
 
+func TestIntentTokenWithoutSessionRejected(t *testing.T) {
+	svc := &fakeGuildsService{}
+	svc.ApplyReady(&discordgo.Ready{Guilds: []*discordgo.Guild{{ID: "1", Unavailable: true}}})
+	guilds.Service = svc
+	t.Cleanup(func() { guilds.Service = nil })
+
+	before := authCount(groprometheus.AuthMethodIntentToken, groprometheus.AuthResultInvalid)
+	status, nextCalled := runAuth(t, newFakeIntentTokenRepo(), http.MethodPost, "/groceries", "Bearer "+sessionlessIntentTok, "1")
+	if status != http.StatusUnauthorized || nextCalled {
+		t.Fatalf("got status %d nextCalled=%v, want 401 without next", status, nextCalled)
+	}
+	if len(svc.sessionIDs) != 0 {
+		t.Fatalf("guild check should not run, got %v", svc.sessionIDs)
+	}
+	assertAuthCountDelta(t, groprometheus.AuthMethodIntentToken, groprometheus.AuthResultInvalid, before, 1)
+}
+
 func TestBearerJWTWithoutSidRejected(t *testing.T) {
 	now := time.Now()
 	claims := auth.UserJWTClaims{RegisteredClaims: jwt.RegisteredClaims{
@@ -445,7 +458,6 @@ func TestGuildCheckUsesCallersSession(t *testing.T) {
 	}{
 		{"jwt sid", jwtWithSid, 7},
 		{"intent token session", validIntentToken, 5},
-		{"intent token without session", sessionlessIntentTok, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := &fakeGuildsService{}

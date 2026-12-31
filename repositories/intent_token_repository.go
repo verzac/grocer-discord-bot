@@ -17,7 +17,6 @@ type IntentTokenRepository interface {
 	// token.SessionID is required.
 	Upsert(ctx context.Context, token *models.IntentToken) error
 	FindByTokenHash(ctx context.Context, hash string) (*models.IntentToken, error)
-	DeleteByDiscordUserID(ctx context.Context, discordUserID string) error
 	DeleteBySessionID(ctx context.Context, sessionID uint, discordUserID string) error
 	DeleteExpiredByDiscordUserID(ctx context.Context, discordUserID string, now time.Time) error
 }
@@ -51,10 +50,6 @@ func (r *IntentTokenRepositoryImpl) FindByTokenHash(ctx context.Context, hash st
 		return nil, err
 	}
 	return &t, nil
-}
-
-func (r *IntentTokenRepositoryImpl) DeleteByDiscordUserID(ctx context.Context, discordUserID string) error {
-	return r.DB.WithContext(ctx).Where("discord_user_id = ?", discordUserID).Delete(&models.IntentToken{}).Error
 }
 
 func (r *IntentTokenRepositoryImpl) DeleteBySessionID(ctx context.Context, sessionID uint, discordUserID string) error {
