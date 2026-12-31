@@ -90,8 +90,6 @@ func isRefreshRejected(err error) bool {
 	return re.Response.StatusCode == http.StatusBadRequest || re.Response.StatusCode == http.StatusUnauthorized
 }
 
-// persistRotatedTokens writes only the Discord token columns, so it cannot undo a refresh token rotation made
-// concurrently by the session's own device.
 func (s *impl) persistRotatedTokens(ctx context.Context, sess *models.UserSession, accessPlain, refreshPlain string, fresh *oauth2.Token) {
 	if fresh.AccessToken == accessPlain && fresh.RefreshToken == refreshPlain {
 		return
@@ -101,20 +99,19 @@ func (s *impl) persistRotatedTokens(ctx context.Context, sess *models.UserSessio
 		s.log.Error("encrypt rotated discord access token", zap.Error(encErr))
 		return
 	}
-	encRefresh := sess.EncryptedDiscordRefreshToken
+	sess.EncryptedDiscordAccessToken = encAccess
 	if fresh.RefreshToken != "" {
-		var refErr error
-		encRefresh, refErr = s.oauth.TokenEncryptor.Encrypt(fresh.RefreshToken)
+		encRef, refErr := s.oauth.TokenEncryptor.Encrypt(fresh.RefreshToken)
 		if refErr != nil {
 			s.log.Error("encrypt rotated discord refresh token", zap.Error(refErr))
 			return
 		}
+		sess.EncryptedDiscordRefreshToken = encRef
 	}
-	expiry := sess.DiscordTokenExpiry
 	if !fresh.Expiry.IsZero() {
-		expiry = fresh.Expiry
+		sess.DiscordTokenExpiry = fresh.Expiry
 	}
-	if upErr := s.repo.WithContext(ctx).UpdateDiscordTokens(ctx, sess.ID, encAccess, encRefresh, expiry); upErr != nil {
+	if upErr := s.repo.WithContext(ctx).UpdateSession(ctx, sess); upErr != nil {
 		s.log.Warn("persist rotated discord tokens", zap.Error(upErr))
 	}
 }

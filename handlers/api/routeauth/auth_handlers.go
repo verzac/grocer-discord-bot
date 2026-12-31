@@ -271,15 +271,11 @@ func Register(
 			logger.Error("rotate refresh token", zap.Error(err))
 			return echo.NewHTTPError(500, "Cannot refresh session.")
 		}
-		newExpiry := time.Now().UTC().Add(auth.DefaultRefreshTokenTTL)
-		updated, err := userSessionRepo.WithContext(ctx).UpdateRefreshToken(ctx, sess.ID, newHash, newExpiry)
-		if err != nil {
+		sess.RefreshTokenHash = newHash
+		sess.RefreshTokenExpiry = time.Now().UTC().Add(auth.DefaultRefreshTokenTTL)
+		if err := userSessionRepo.WithContext(ctx).UpdateSession(ctx, sess); err != nil {
 			logger.Error("save rotated refresh token", zap.Error(err))
 			return echo.NewHTTPError(500, "Cannot refresh session.")
-		}
-		if !updated {
-			// The session was logged out while this refresh ran.
-			return echo.NewHTTPError(401, "Refresh token is invalid or expired.")
 		}
 		return c.JSON(200, refreshTokenResponse{
 			AccessToken:  accessJWT,

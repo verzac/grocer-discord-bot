@@ -18,7 +18,7 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// fakeSessionRepo serves ListByDiscordUserID and records UpdateDiscordTokens; other methods are unused here.
+// fakeSessionRepo serves ListByDiscordUserID and records UpdateSession; other methods are unused here.
 type fakeSessionRepo struct {
 	repositories.UserSessionRepository
 	sessions       []models.UserSession
@@ -33,8 +33,8 @@ func (f *fakeSessionRepo) ListByDiscordUserID(ctx context.Context, discordUserID
 	return f.sessions, nil
 }
 
-func (f *fakeSessionRepo) UpdateDiscordTokens(ctx context.Context, id uint, encAccess, encRefresh string, expiry time.Time) error {
-	f.updatedDiscord = append(f.updatedDiscord, id)
+func (f *fakeSessionRepo) UpdateSession(ctx context.Context, session *models.UserSession) error {
+	f.updatedDiscord = append(f.updatedDiscord, session.ID)
 	return nil
 }
 

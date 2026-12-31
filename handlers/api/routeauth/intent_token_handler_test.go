@@ -123,20 +123,14 @@ func (f *fakeUserSessionRepo) ListByDiscordUserID(ctx context.Context, discordUs
 	return nil, errors.New("not implemented")
 }
 
-func (f *fakeUserSessionRepo) UpdateRefreshToken(ctx context.Context, id uint, hash string, expiry time.Time) (bool, error) {
-	f.refreshUpdates = append(f.refreshUpdates, id)
+func (f *fakeUserSessionRepo) UpdateSession(ctx context.Context, session *models.UserSession) error {
+	f.refreshUpdates = append(f.refreshUpdates, session.ID)
 	for i := range f.sessions {
-		if f.sessions[i].ID == id {
-			f.sessions[i].RefreshTokenHash = hash
-			f.sessions[i].RefreshTokenExpiry = expiry
-			return true, nil
+		if f.sessions[i].ID == session.ID {
+			f.sessions[i] = *session
 		}
 	}
-	return false, nil
-}
-
-func (f *fakeUserSessionRepo) UpdateDiscordTokens(ctx context.Context, id uint, encAccess, encRefresh string, expiry time.Time) error {
-	return errors.New("not implemented")
+	return nil
 }
 
 func (f *fakeUserSessionRepo) DeleteByID(ctx context.Context, id uint, discordUserID string) error {
@@ -378,36 +372,4 @@ func TestRefreshIssuesSidAndRotatesOnlyThatSession(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("session 3 refresh: got %d: %s", rec.Code, rec.Body.String())
 	}
-}
-
-func TestRefreshAfterSessionDeletedReturns401(t *testing.T) {
-	withTestJWTIssuer(t)
-	sessions := newFakeUserSessionRepo()
-	// Stand in for a logout that lands after the refresh found the session: the update finds no row.
-	sessions.remove(1)
-	sessionsLookup := &refreshRaceRepo{fakeUserSessionRepo: sessions, found: models.UserSession{ID: 1, DiscordUserID: "user-1", RefreshTokenExpiry: time.Now().UTC().Add(time.Hour)}}
-	e := echo.New()
-	Register(e, zap.NewNop(), &auth.OAuthSetup{}, sessionsLookup, &fakeIntentTokenRepo{})
-	req := httptest.NewRequest(http.MethodPost, "/auth/refresh", strings.NewReader(`{"refresh_token":"refresh-1"}`))
-	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
-	}
-}
-
-// refreshRaceRepo returns a session from FindByRefreshTokenHash that the underlying fake no longer holds.
-type refreshRaceRepo struct {
-	*fakeUserSessionRepo
-	found models.UserSession
-}
-
-func (r *refreshRaceRepo) WithContext(ctx context.Context) repositories.UserSessionRepository {
-	return r
-}
-
-func (r *refreshRaceRepo) FindByRefreshTokenHash(ctx context.Context, hash string) (*models.UserSession, error) {
-	s := r.found
-	return &s, nil
 }

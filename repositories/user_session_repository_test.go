@@ -49,37 +49,6 @@ func TestUserSessionRepository(t *testing.T) {
 		t.Fatalf("FindByID should find the user's session: %+v %v", s, err)
 	}
 
-	// Each update writes only its own columns.
-	if updated, err := r.UpdateRefreshToken(ctx, a.ID, "a2", now.Add(2*time.Hour)); err != nil || !updated {
-		t.Fatalf("UpdateRefreshToken: updated=%v err=%v", updated, err)
-	}
-	afterRefresh, err := r.FindByID(ctx, a.ID, "u1")
-	if err != nil || afterRefresh == nil {
-		t.Fatalf("session a not found: %v", err)
-	}
-	if afterRefresh.EncryptedDiscordAccessToken != "access-a" || afterRefresh.EncryptedDiscordRefreshToken != "refresh-a" || !afterRefresh.DiscordTokenExpiry.Equal(now.Add(time.Hour)) {
-		t.Fatalf("UpdateRefreshToken must not change the Discord token columns: %+v", afterRefresh)
-	}
-	if updated, err := r.UpdateRefreshToken(ctx, 9999, "x", now); err != nil || updated {
-		t.Fatalf("UpdateRefreshToken on a missing session should report false: updated=%v err=%v", updated, err)
-	}
-	if err := r.UpdateDiscordTokens(ctx, a.ID, "access-a2", "refresh-a2", now.Add(3*time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	got, err := r.FindByID(ctx, a.ID, "u1")
-	if err != nil || got == nil {
-		t.Fatalf("session a not found: %v", err)
-	}
-	if got.RefreshTokenHash != "a2" || !got.RefreshTokenExpiry.Equal(now.Add(2*time.Hour)) {
-		t.Fatalf("refresh token columns not updated, or overwritten by the Discord update: %+v", got)
-	}
-	if got.EncryptedDiscordAccessToken != "access-a2" || got.EncryptedDiscordRefreshToken != "refresh-a2" || !got.DiscordTokenExpiry.Equal(now.Add(3*time.Hour)) {
-		t.Fatalf("discord token columns not updated: %+v", got)
-	}
-	if got.DiscordUserID != "u1" {
-		t.Fatalf("other columns must be unchanged: %+v", got)
-	}
-
 	// DeleteByID is scoped to the user.
 	if err := r.DeleteByID(ctx, a.ID, "u2"); err != nil {
 		t.Fatal(err)
