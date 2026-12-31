@@ -180,7 +180,7 @@ func Register(
 		}
 		// Access tokens without a sid claim cannot name their session, so log out every session.
 		if err := userSessionRepo.DeleteByDiscordUserID(ctx, authContext.UserID); err != nil {
-			logger.Error("delete user session on logout", zap.Error(err))
+			logger.Error("delete all user sessions on logout", zap.Error(err))
 			return echo.NewHTTPError(500, "Cannot log out.")
 		}
 		if err := intentTokenRepo.DeleteByDiscordUserID(ctx, authContext.UserID); err != nil {
