@@ -2,7 +2,6 @@ package oauthsession
 
 import (
 	"context"
-	"errors"
 	"net/http"
 
 	"github.com/labstack/echo/v4"
@@ -26,31 +25,18 @@ func (s *impl) DiscordUserHTTPClient(ctx context.Context, discordUserID string, 
 	if sess == nil || sess.EncryptedDiscordAccessToken == "" {
 		return nil, ErrSessionNotFound
 	}
-	client, err := s.clientForSession(ctx, sess)
-	if err != nil {
-		if errors.Is(err, errDecrypt) {
-			return nil, echo.NewHTTPError(500, "Cannot load session.")
-		}
-		s.log.Warn("discord token refresh or validate failed", zap.Error(err))
-		return nil, ErrDiscordTokenInvalid
-	}
-	return client, nil
-}
 
-var errDecrypt = errors.New("decrypt discord token")
-
-func (s *impl) clientForSession(ctx context.Context, sess *models.UserSession) (*http.Client, error) {
 	accessPlain, err := s.oauth.TokenEncryptor.Decrypt(sess.EncryptedDiscordAccessToken)
 	if err != nil {
 		s.log.Error("decrypt discord access token", zap.Error(err))
-		return nil, errDecrypt
+		return nil, echo.NewHTTPError(500, "Cannot load session.")
 	}
 	var refreshPlain string
 	if sess.EncryptedDiscordRefreshToken != "" {
 		refreshPlain, err = s.oauth.TokenEncryptor.Decrypt(sess.EncryptedDiscordRefreshToken)
 		if err != nil {
 			s.log.Error("decrypt discord refresh token", zap.Error(err))
-			return nil, errDecrypt
+			return nil, echo.NewHTTPError(500, "Cannot load session.")
 		}
 	}
 
@@ -62,7 +48,8 @@ func (s *impl) clientForSession(ctx context.Context, sess *models.UserSession) (
 	ts := s.oauth.OAuth2.TokenSource(ctx, stored)
 	fresh, err := ts.Token()
 	if err != nil {
-		return nil, err
+		s.log.Warn("discord token refresh or validate failed", zap.Error(err))
+		return nil, ErrDiscordTokenInvalid
 	}
 
 	s.persistRotatedTokens(ctx, sess, accessPlain, refreshPlain, fresh)
@@ -87,6 +74,13 @@ func (s *impl) persistRotatedTokens(ctx context.Context, sess *models.UserSessio
 			return
 		}
 		sess.EncryptedDiscordRefreshToken = encRef
+		if !fresh.Expiry.IsZero() {
+			sess.DiscordTokenExpiry = fresh.Expiry
+		}
+		if upErr := s.repo.UpdateSession(ctx, sess); upErr != nil {
+			s.log.Warn("persist rotated discord tokens", zap.Error(upErr))
+		}
+		return
 	}
 	if !fresh.Expiry.IsZero() {
 		sess.DiscordTokenExpiry = fresh.Expiry
