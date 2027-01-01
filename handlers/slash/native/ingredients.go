@@ -117,6 +117,8 @@ Here are the ingredients I found from your recipe:
 %s
 
 Does this look right to you?
+
+-# ` + "`/ingredients`" + ` is experimental, so the list may be incomplete or wrong. Please double-check it before adding.
 `
 	truncatedFromIdx := 0
 	outFmt = strings.TrimSpace(outFmt)
