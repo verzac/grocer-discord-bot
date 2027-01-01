@@ -19,7 +19,7 @@ A Discord bot that maintains grocery lists per-guild, using Go, discordgo, GORM,
 - **Run**: `go run main.go` or `make air` (hot-reload via `air -c .air.toml`; requires `air` on PATH — add `$(go env GOPATH)/bin` to PATH).
 - **Build**: `go build -o tmp/main main.go` (CGO required for SQLite — gcc must be installed).
 - **Lint/vet**: `go vet ./...` and `golangci-lint run` (v2; CI runs it on PRs)
-- **Tests**: Only E2E tests exist (`make e2e`); they require two Discord bot tokens and a real Discord server. There are no unit tests.
+- **Tests**: Unit tests run with `go test ./...` and need no tokens or network. E2E tests are behind build tags, so `go test ./...` skips them; see the E2E section below. CI does not run the unit tests.
 - The bot **panics on startup** if `GROCER_BOT_TOKEN` is not set. A valid Discord bot token is required for the bot to stay running.
 - SQLite DB is embedded — no external database process needed. Migrations run automatically from `db/changelog/` on startup.
 - The REST API starts on `:8080` (in a goroutine) before Discord connects. With an invalid token, the process exits almost immediately after API starts (~250ms window).
@@ -43,8 +43,24 @@ A Discord bot that maintains grocery lists per-guild, using Go, discordgo, GORM,
 
 ### E2E tests
 
+There are two suites: Discord E2E tests (build tag `integration`) and REST API E2E tests (build tag `api`). Seeding the API client needs the `sqlite3` CLI, and `make full_e2e_api` also needs `curl`.
+
+- `make full_e2e` runs both: it deletes `db/gorm.db`, builds and starts the bot, runs the Discord tests, seeds the API client, runs the API tests (even if the Discord tests failed), then stops the bot.
+- CI (`.github/workflows/e2e.yml`) runs `make full_e2e` on pushes to `master` only, not on PRs.
+
+Discord E2E tests:
+
 - Require env vars: `GROCER_BOT_TOKEN`, `E2E_BOT_TOKEN`, `E2E_CHANNEL_ID`, `E2E_GROCER_BOT_ID`, `E2E_GUILD_ID`.
-- Run with `make e2e` (bot must be running) or `make full_e2e` (builds, starts bot, runs tests, cleans up).
+- Run alone with `make e2e` (bot must be running).
+
+REST API E2E tests:
+
+- Require only a valid `GROCER_BOT_TOKEN` (the bot exits without one), not the other `E2E_*` Discord vars.
+- `make full_e2e_api` runs them alone from scratch: it builds and starts the bot on its own database (`db/e2e_api.db`, recreated each run, so `db/gorm.db` is untouched), waits for the API, seeds the API client, runs the tests and stops the bot.
+- To run them against a bot you already started: `make e2e_api_seed`, then `E2E_API_HEADER="Basic ZTJlLWFwaTplMmUtYXBpLXNlY3JldA==" make e2e_api`. The bot must have finished starting (it creates the `api_clients` table), and the seed writes to `GROCER_BOT_DSN` (default `db/gorm.db`), so set the same value the bot uses. The seed is safe to rerun.
+- The tests delete every grocery in the `e2e-api` test guild before and after the run.
+- Intent token tests are skipped unless `E2E_API_BEARER_TOKEN` (an access JWT for a user who logged in through `/auth/token`) and `E2E_API_GUILD_ID` are set. `TestIntentTokenRevokedOnLogout` also needs `E2E_API_BEARER_ALLOW_LOGOUT=1`, because it logs that user out.
+- `E2E_API_BASE_URL` overrides the default `http://localhost:8080`.
 
 ### PATH note
 

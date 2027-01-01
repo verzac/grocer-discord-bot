@@ -8,13 +8,24 @@ ifndef tag
 tag = ${shell git rev-parse --short HEAD^}
 endif
 
+# Same default as the bot. An exported GROCER_BOT_DSN overrides it.
+GROCER_BOT_DSN ?= db/gorm.db
+
 .PHONY: full_e2e
 full_e2e:
 	sh e2e/e2e.sh
 
+.PHONY: full_e2e_api
+full_e2e_api:
+	sh e2e/e2e_api.sh
+
 .PHONY: e2e
 e2e:
 	go test -tags=integration ./e2e/... -v -count=1
+
+.PHONY: e2e_api_seed
+e2e_api_seed:
+	sqlite3 $(GROCER_BOT_DSN) < e2e/api/seed.sql
 
 .PHONY: e2e_api
 e2e_api:

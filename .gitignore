@@ -1,4 +1,5 @@
 /tmp/
 .env
 /db/gorm.db
+/db/e2e_api.db
 /.vscode/
