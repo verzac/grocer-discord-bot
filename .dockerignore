@@ -7,3 +7,5 @@ gorm.db
 e2e/
 docs/
 .env
+decision-docs/
+product-docs/

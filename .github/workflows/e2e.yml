@@ -7,6 +7,8 @@ on:
     paths-ignore:
       - "docs/**"
       - ".github/workflows/docs.yml"
+      - "decision-docs/**"
+      - "product-docs/**"
 
 jobs:
   e2e_test:

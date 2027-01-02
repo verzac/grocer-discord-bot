@@ -2,6 +2,12 @@
 
 A Discord bot that maintains grocery lists per-guild, using Go, discordgo, GORM, SQLite, and Echo v4. The `/docs` subfolder is an independent Docusaurus site.
 
+## Repository docs
+
+- `docs/`: the public Docusaurus site, deployed when it changes on `master`.
+- `product-docs/`: PRDs, written before implementation. Numbered `NNN-title.md`.
+- `decision-docs/`: records of shipped designs and why they were chosen. Numbered `NNN-title.md`.
+
 ## Pull requests
 
 - Format PR titles as semantic commits: `type(optional-scope): summary`, e.g. `feat(api): add new thingy to foo`. Types: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `ci`, `chore`.

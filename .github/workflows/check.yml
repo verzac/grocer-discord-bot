@@ -10,6 +10,8 @@ on:
     paths-ignore:
       - "docs/**"
       - ".github/workflows/docs.yml"
+      - "decision-docs/**"
+      - "product-docs/**"
 
 jobs:
   lint:
