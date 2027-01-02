@@ -5,7 +5,7 @@ A Discord bot that maintains grocery lists per-guild, using Go, discordgo, GORM,
 ## Repository docs
 
 - `docs/`: the public Docusaurus site, deployed when it changes on `master`.
-- `product-docs/`: PRDs, written before implementation. Numbered `NNN-title.md`.
+- `product-docs/`: PRDs, written before implementation. Numbered `NNN-title.md`. Listed in `.ignore`, so ripgrep-based searches skip it. When working on a feature that has a PRD here, open it by path.
 - `decision-docs/`: records of shipped designs and why they were chosen. Numbered `NNN-title.md`.
 
 ## Pull requests

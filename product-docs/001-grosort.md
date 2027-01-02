@@ -80,43 +80,35 @@ Entries are listed in the order they were added, so related items end up far apa
 - How list size is distributed across sorts (FR15).
 
 ## Task breakdown
-| # | Task | Depends on |
-|---|---|---|
-| 1 | OpenAI integration | none |
-| 2 | Sort service | 1 |
-| 3 | `!grosort` / `/grosort` | 2 |
-| 4 | `POST /groceries/sort` | 2 |
-| 5 | App: stale-ID message (`grocer-app`) | 4 |
-| 6 | Docs and privacy | 3, 4, 5 |
+One PR per task. When a task's PR merges, tick its box and add the PR link. Task 5 is a PR in `verzac/grocer-app`; the rest are in this repository.
 
-1. **OpenAI integration**
-   - Add the `openai-go` SDK and `OPENAI_API_KEY` config. If the key is unset, the service reports "not configured" (FR11).
-   - Add a client interface in `services/openai` for a structured-output call, with a fake for unit tests, so the tests need no network.
-2. **Sort service**
-   - Entry point: `Sort(ctx, guildID, groceryListID *uint, source)`.
-   - Order of steps:
-     1. entitlement check (FR1)
-     2. rate limit (FR17)
-     3. stop if the list has fewer than 2 entries (FR10)
-     4. LLM call
-     5. check the permutation is valid (FR3)
-     6. delete and re-insert in one transaction, checking against the IDs read at load (FR4, FR5)
-     7. update `/grohere` (FR9)
-     8. emit metrics (FR15)
-   - `ReplaceItemsInGroceryList` is transactional but has no snapshot check, so it needs extending or a sibling method.
-   - Returns typed errors that callers map to replies and status codes.
-   - Unit tests use the fake LLM client and SQLite.
-3. **`!grosort` / `/grosort`**
-   - Add `handlers/grosort.go` and register the slash command in `handlers/slash/commands.go`. Slash commands are routed to the `!` handlers, so one handler covers both.
-   - Defer the response (FR8) and map the service's errors to replies.
-   - Update `/grohelp` and add a Discord E2E test.
-4. **`POST /groceries/sort`**
-   - Add the route with the FR18 status codes and the `Retry-After` header.
-   - Update `openapi.yaml` and bump its version.
-   - Add API E2E tests.
-5. **App: stale-ID message (`grocer-app`)**
-   - When a delete gets a 404, show a message asking the user to refresh and try again.
-6. **Docs and privacy**
-   - README privacy policy line about OpenAI, the command list, and the docs site page.
-
-A decision record (`decision-docs/004-grosort.md`) covering the design as built is written with task 2.
+- [ ] **1. OpenAI integration.** Depends on: none. PR: none yet.
+  - Add the `openai-go` SDK and `OPENAI_API_KEY` config. If the key is unset, the service reports "not configured" (FR11).
+  - Add a client interface in `services/openai` for a structured-output call, with a fake for unit tests, so the tests need no network.
+- [ ] **2. Sort service.** Depends on: 1. PR: none yet.
+  - Entry point: `Sort(ctx, guildID, groceryListID *uint, source)`.
+  - Order of steps:
+    1. entitlement check (FR1)
+    2. rate limit (FR17)
+    3. stop if the list has fewer than 2 entries (FR10)
+    4. LLM call
+    5. check the permutation is valid (FR3)
+    6. delete and re-insert in one transaction, checking against the IDs read at load (FR4, FR5)
+    7. update `/grohere` (FR9)
+    8. emit metrics (FR15)
+  - `ReplaceItemsInGroceryList` is transactional but has no snapshot check, so it needs extending or a sibling method.
+  - Returns typed errors that callers map to replies and status codes.
+  - Unit tests use the fake LLM client and SQLite.
+  - Includes `decision-docs/004-grosort.md`, recording the design as built.
+- [ ] **3. `!grosort` / `/grosort`.** Depends on: 2. PR: none yet.
+  - Add `handlers/grosort.go` and register the slash command in `handlers/slash/commands.go`. Slash commands are routed to the `!` handlers, so one handler covers both.
+  - Defer the response (FR8) and map the service's errors to replies.
+  - Update `/grohelp` and add a Discord E2E test.
+- [ ] **4. `POST /groceries/sort`.** Depends on: 2. PR: none yet.
+  - Add the route with the FR18 status codes and the `Retry-After` header.
+  - Update `openapi.yaml` and bump its version.
+  - Add API E2E tests.
+- [ ] **5. App: stale-ID message (`grocer-app`).** Depends on: 4. PR: none yet.
+  - When a delete gets a 404, show a message asking the user to refresh and try again.
+- [ ] **6. Docs and privacy.** Depends on: 3, 4, 5. PR: none yet.
+  - README privacy policy line about OpenAI, the command list, and the docs site page.
